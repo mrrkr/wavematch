@@ -7,7 +7,8 @@ export const dynamic = "force-dynamic";
 // Spotify redirects here (SPOTIFY_REDIRECT_URI = <app>/callback) after the user approves.
 export async function GET(req: NextRequest) {
   const { searchParams } = req.nextUrl;
-  const back = (q: string) => NextResponse.redirect(`${appUrl()}/${q}`);
+  const origin = req.nextUrl.origin;
+  const back = (q: string) => NextResponse.redirect(`${appUrl(origin)}/${q}`);
 
   if (searchParams.get("error")) return back("?error=spotify_denied");
 
@@ -18,7 +19,7 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const session = await exchangeCode(code);
+    const session = await exchangeCode(code, origin);
     const res = back("");
     res.cookies.set(SESSION_COOKIE, seal(session), cookieOptions);
     res.cookies.delete(STATE_COOKIE);

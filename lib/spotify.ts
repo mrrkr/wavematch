@@ -22,12 +22,15 @@ export function env(name: string): string {
   return v;
 }
 
-export function appUrl(): string {
-  return (process.env.NEXT_PUBLIC_APP_URL || "http://127.0.0.1:3000").replace(/\/$/, "");
+// Falls back to the URL the request came in on, so a missing or mistyped env var
+// can't silently send Spotify a localhost redirect URI.
+export function appUrl(requestOrigin?: string): string {
+  const v = process.env.NEXT_PUBLIC_APP_URL?.trim() || requestOrigin || "http://127.0.0.1:3000";
+  return v.replace(/\/+$/, "");
 }
 
-export function redirectUri(): string {
-  return process.env.SPOTIFY_REDIRECT_URI || `${appUrl()}/callback`;
+export function redirectUri(requestOrigin?: string): string {
+  return process.env.SPOTIFY_REDIRECT_URI?.trim().replace(/\/+$/, "") || `${appUrl(requestOrigin)}/callback`;
 }
 
 function basicAuth() {
@@ -52,8 +55,8 @@ async function tokenRequest(body: Record<string, string>): Promise<TokenResponse
   return res.json();
 }
 
-export async function exchangeCode(code: string): Promise<SpotifySession> {
-  const t = await tokenRequest({ grant_type: "authorization_code", code, redirect_uri: redirectUri() });
+export async function exchangeCode(code: string, requestOrigin?: string): Promise<SpotifySession> {
+  const t = await tokenRequest({ grant_type: "authorization_code", code, redirect_uri: redirectUri(requestOrigin) });
   return {
     accessToken: t.access_token,
     refreshToken: t.refresh_token!,
