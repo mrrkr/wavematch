@@ -1,0 +1,29 @@
+import { NextRequest, NextResponse } from "next/server";
+import { spotifyFetch } from "@/lib/spotify";
+
+export const dynamic = "force-dynamic";
+
+// Read-only proxy to the Spotify Web API. Only the endpoints the app needs are allowed.
+const ALLOWED = [
+  /^me$/,
+  /^me\/playlists$/,
+  /^me\/tracks$/,
+  /^me\/player\/recently-played$/,
+  /^playlists\/[A-Za-z0-9]+$/,
+  /^playlists\/[A-Za-z0-9]+\/items$/,
+  /^tracks\/[A-Za-z0-9]+$/,
+];
+
+export async function GET(req: NextRequest, ctx: { params: Promise<{ path: string[] }> }) {
+  const path = (await ctx.params).path.join("/");
+  if (!ALLOWED.some((r) => r.test(path))) {
+    return NextResponse.json({ error: "endpoint_not_allowed" }, { status: 404 });
+  }
+  const res = await spotifyFetch(`${path}${req.nextUrl.search}`);
+  if (!res) return NextResponse.json({ error: "not_connected" }, { status: 401 });
+  const body = await res.text();
+  return new NextResponse(body || "{}", {
+    status: res.status,
+    headers: { "Content-Type": "application/json" },
+  });
+}

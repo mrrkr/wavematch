@@ -1,0 +1,244 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import gsap from "gsap";
+import { AlertIcon, AppleMusicLogo, CheckIcon, Spinner, SpotifyLogo } from "./Icons";
+import { verifySpotifyPremium } from "@/lib/client/premium";
+import { checkAppleAccess, getMusicKit } from "@/lib/client/musickit";
+
+export type ConnectedUser = { id: string; name: string; image: string | null };
+
+type SpotifyPhase = "loading" | "disconnected" | "checking" | "ok" | "not_premium" | "unknown" | "error";
+type ApplePhase = "idle" | "working" | "ok" | "no_sub" | "error";
+
+const URL_ERRORS: Record<string, string> = {
+  spotify_denied: "Spotify access was cancelled. Connect again to continue.",
+  state_mismatch: "That sign-in link expired. Please try connecting Spotify again.",
+  spotify_token: "Spotify sign-in failed. Please try again.",
+};
+
+export default function Onboarding({
+  onReady,
+  onSignOut,
+}: {
+  onReady: (music: any, user: ConnectedUser) => void;
+  onSignOut: () => void;
+}) {
+  const [sp, setSp] = useState<{ phase: SpotifyPhase; user?: ConnectedUser; msg?: string }>({ phase: "loading" });
+  const [am, setAm] = useState<{ phase: ApplePhase; msg?: string }>({ phase: "idle" });
+  const musicRef = useRef<any>(null);
+  const root = useRef<HTMLDivElement>(null);
+  const autoTried = useRef(false);
+
+  useEffect(() => {
+    const ctx = gsap.context(() => {
+      gsap.from("[data-anim]", { y: 24, opacity: 0, duration: 0.9, stagger: 0.12, ease: "expo.out" });
+    }, root);
+    return () => ctx.revert();
+  }, []);
+
+  // 1) Spotify session + Premium check
+  useEffect(() => {
+    const err = new URLSearchParams(window.location.search).get("error");
+    if (err) window.history.replaceState(null, "", "/");
+    (async () => {
+      try {
+        const r = await fetch("/api/spotify/status", { cache: "no-store" });
+        const s = await r.json();
+        if (!s.connected) return setSp({ phase: "disconnected", msg: err ? URL_ERRORS[err] : undefined });
+        setSp({ phase: "checking", user: s.user });
+        const result = await verifySpotifyPremium(s.product);
+        setSp({
+          phase: result === "premium" ? "ok" : result === "not_premium" ? "not_premium" : "unknown",
+          user: s.user,
+        });
+      } catch (e: any) {
+        setSp({ phase: "error", msg: e?.message || "Couldn't reach Spotify." });
+      }
+    })();
+  }, []);
+
+  const verifyApple = useCallback(async (interactive: boolean) => {
+    setAm({ phase: "working" });
+    try {
+      const music = await getMusicKit();
+      musicRef.current = music;
+      if (!music.isAuthorized) {
+        if (!interactive) return setAm({ phase: "idle" });
+        await music.authorize();
+      }
+      const access = await checkAppleAccess(music);
+      if (access === "subscriber") setAm({ phase: "ok" });
+      else if (access === "no_subscription") setAm({ phase: "no_sub" });
+      else setAm({ phase: "idle", msg: interactive ? "Apple Music sign-in was cancelled." : undefined });
+    } catch (e: any) {
+      setAm({ phase: "error", msg: e?.message || "Apple Music sign-in failed." });
+    }
+  }, []);
+
+  // 2) If the user already authorized Apple Music on this browser, re-check silently.
+  useEffect(() => {
+    if (sp.phase === "ok" && !autoTried.current) {
+      autoTried.current = true;
+      verifyApple(false);
+    }
+  }, [sp.phase, verifyApple]);
+
+  // 3) Both verified → open the player
+  useEffect(() => {
+    if (sp.phase === "ok" && am.phase === "ok" && sp.user && musicRef.current) {
+      const t = setTimeout(() => {
+        gsap.to(root.current, {
+          opacity: 0,
+          scale: 0.97,
+          filter: "blur(8px)",
+          duration: 0.5,
+          ease: "power2.in",
+          onComplete: () => onReady(musicRef.current, sp.user!),
+        });
+      }, 650);
+      return () => clearTimeout(t);
+    }
+  }, [sp, am.phase, onReady]);
+
+  const spotifyDone = sp.phase === "ok";
+
+  return (
+    <main ref={root} className="mx-auto flex min-h-screen max-w-5xl flex-col items-center justify-center px-4 py-16 sm:px-6">
+      <div data-anim className="mb-12 text-center">
+        <div className="mx-auto mb-6 flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-spotify/80 via-[#6d4aff]/70 to-apple/80 shadow-glow">
+          <svg viewBox="0 0 24 24" className="h-8 w-8" fill="none" stroke="white" strokeWidth="2" strokeLinecap="round">
+            <path d="M2 12c2.5-5 5-5 7.5 0s5 5 7.5 0 3.5-3 5-1.5" />
+          </svg>
+        </div>
+        <h1 className="text-4xl font-semibold tracking-tight sm:text-6xl">WaveMatch</h1>
+        <p className="mx-auto mt-4 max-w-md text-base text-white/60 sm:text-lg">
+          Pick music in Spotify. Hear it on Apple Music. Requires Premium on both.
+        </p>
+      </div>
+
+      <div className="grid w-full gap-5 md:grid-cols-2">
+        {/* Step 1 */}
+        <div data-anim>
+        <section className={`glass h-full p-6 sm:p-8 ${spotifyDone ? "shadow-glowGreen" : ""}`}>
+          <StepHeader n={1} title="Spotify Premium" icon={<SpotifyLogo className="h-6 w-6 text-spotify" />} done={spotifyDone} />
+          <p className="mb-6 text-sm text-white/55">Your library, playlists and listening history. Used to choose what plays.</p>
+
+          {sp.phase === "loading" && <Status spinner text="Checking your session…" />}
+          {sp.phase === "checking" && <Status spinner text={`Hi ${sp.user?.name}. Verifying Premium…`} />}
+          {sp.phase === "ok" && <Status ok text={`Connected as ${sp.user?.name} · Premium`} />}
+          {sp.phase === "not_premium" && (
+            <Blocked
+              title="Spotify Premium required"
+              text={`${sp.user?.name}'s account is on Spotify Free. WaveMatch only works with Spotify Premium.`}
+              action={<button className="btn-ghost" onClick={onSignOut}>Use another account</button>}
+            />
+          )}
+          {sp.phase === "unknown" && (
+            <Blocked
+              title="Couldn't verify Premium"
+              text="Spotify didn't confirm your plan. Use a desktop browser (Chrome, Edge, Firefox or Safari) with protected media enabled, then retry."
+              action={<button className="btn-ghost" onClick={() => window.location.reload()}>Retry</button>}
+            />
+          )}
+          {(sp.phase === "disconnected" || sp.phase === "error") && (
+            <>
+              {sp.msg && <p className="mb-4 text-sm text-apple">{sp.msg}</p>}
+              <a href="/api/auth/spotify/login" className="btn bg-spotify text-black hover:brightness-110">
+                <SpotifyLogo /> Connect Spotify
+              </a>
+            </>
+          )}
+        </section>
+        </div>
+
+        {/* Step 2 */}
+        <div data-anim>
+        <section
+          className={`glass h-full p-6 transition-opacity sm:p-8 ${spotifyDone ? "" : "pointer-events-none opacity-40"} ${am.phase === "ok" ? "shadow-glow" : ""}`}
+        >
+          <StepHeader n={2} title="Apple Music" icon={<AppleMusicLogo className="h-6 w-6 text-apple" />} done={am.phase === "ok"} />
+          <p className="mb-6 text-sm text-white/55">The playback engine. Every track you pick is matched and played here.</p>
+
+          {am.phase === "working" && <Status spinner text="Connecting to Apple Music…" />}
+          {am.phase === "ok" && <Status ok text="Apple Music subscription active" />}
+          {am.phase === "no_sub" && (
+            <Blocked
+              title="Apple Music subscription required"
+              text="This Apple ID doesn't have an active Apple Music subscription. WaveMatch needs one to play full tracks."
+              action={
+                <button
+                  className="btn-ghost"
+                  onClick={async () => {
+                    await musicRef.current?.unauthorize();
+                    setAm({ phase: "idle" });
+                  }}
+                >
+                  Use another Apple ID
+                </button>
+              }
+            />
+          )}
+          {(am.phase === "idle" || am.phase === "error") && (
+            <>
+              {am.msg && <p className="mb-4 text-sm text-apple">{am.msg}</p>}
+              <button
+                disabled={!spotifyDone}
+                onClick={() => verifyApple(true)}
+                className="btn bg-gradient-to-r from-apple to-[#fb5c74] text-white hover:brightness-110"
+              >
+                <AppleMusicLogo /> Connect Apple Music
+              </button>
+            </>
+          )}
+        </section>
+        </div>
+      </div>
+
+      {sp.user && (
+        <button data-anim onClick={onSignOut} className="mt-10 text-xs text-white/40 underline-offset-4 hover:text-white/70 hover:underline">
+          Sign out
+        </button>
+      )}
+    </main>
+  );
+}
+
+function StepHeader({ n, title, icon, done }: { n: number; title: string; icon: React.ReactNode; done: boolean }) {
+  return (
+    <div className="mb-3 flex items-center gap-3">
+      <span className="flex h-11 w-11 items-center justify-center rounded-2xl border border-white/10 bg-white/5">{icon}</span>
+      <div className="flex-1">
+        <div className="text-[11px] font-medium uppercase tracking-[0.2em] text-white/40">Step {n}</div>
+        <h2 className="text-lg font-semibold">{title}</h2>
+      </div>
+      {done && (
+        <span className="flex h-7 w-7 items-center justify-center rounded-full bg-white text-black">
+          <CheckIcon className="h-4 w-4" />
+        </span>
+      )}
+    </div>
+  );
+}
+
+function Status({ text, spinner, ok }: { text: string; spinner?: boolean; ok?: boolean }) {
+  return (
+    <div className="flex items-center gap-2.5 text-sm text-white/80">
+      {spinner && <Spinner />}
+      {ok && <CheckIcon className="h-4 w-4 text-spotify" />}
+      {text}
+    </div>
+  );
+}
+
+function Blocked({ title, text, action }: { title: string; text: string; action: React.ReactNode }) {
+  return (
+    <div className="rounded-2xl border border-apple/30 bg-apple/10 p-4">
+      <div className="mb-1 flex items-center gap-2 font-semibold text-white">
+        <AlertIcon className="h-4 w-4 text-apple" /> {title}
+      </div>
+      <p className="mb-4 text-sm text-white/70">{text}</p>
+      {action}
+    </div>
+  );
+}

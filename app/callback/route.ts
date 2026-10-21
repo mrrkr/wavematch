@@ -1,0 +1,30 @@
+import { NextRequest, NextResponse } from "next/server";
+import { appUrl, exchangeCode } from "@/lib/spotify";
+import { SESSION_COOKIE, STATE_COOKIE, cookieOptions, seal } from "@/lib/session";
+
+export const dynamic = "force-dynamic";
+
+// Spotify redirects here (SPOTIFY_REDIRECT_URI = <app>/callback) after the user approves.
+export async function GET(req: NextRequest) {
+  const { searchParams } = req.nextUrl;
+  const back = (q: string) => NextResponse.redirect(`${appUrl()}/${q}`);
+
+  if (searchParams.get("error")) return back("?error=spotify_denied");
+
+  const code = searchParams.get("code");
+  const state = searchParams.get("state");
+  if (!code || !state || state !== req.cookies.get(STATE_COOKIE)?.value) {
+    return back("?error=state_mismatch");
+  }
+
+  try {
+    const session = await exchangeCode(code);
+    const res = back("");
+    res.cookies.set(SESSION_COOKIE, seal(session), cookieOptions);
+    res.cookies.delete(STATE_COOKIE);
+    return res;
+  } catch (e) {
+    console.error(e);
+    return back("?error=spotify_token");
+  }
+}

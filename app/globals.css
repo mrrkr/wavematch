@@ -1,0 +1,90 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+}
+
+html {
+  background: #05060a;
+}
+body {
+  background: transparent;
+  color: #f5f5f7;
+  -webkit-font-smoothing: antialiased;
+}
+
+@layer components {
+  .glass {
+    @apply rounded-3xl border border-white/10 bg-white/[0.045] shadow-glass backdrop-blur-2xl backdrop-saturate-150;
+  }
+  .glass-strong {
+    @apply rounded-3xl border border-white/15 bg-white/[0.07] shadow-glass backdrop-blur-3xl backdrop-saturate-150;
+  }
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold transition
+      active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-40;
+  }
+  .btn-ghost {
+    @apply btn border border-white/10 bg-white/5 text-white/80 hover:bg-white/10 hover:text-white;
+  }
+  .icon-btn {
+    @apply inline-flex h-10 w-10 items-center justify-center rounded-full text-white/80 transition hover:bg-white/10 hover:text-white active:scale-90 disabled:opacity-30;
+  }
+  .scroll-soft {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.15) transparent;
+  }
+}
+
+/* Ambient background */
+.aurora {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  background: radial-gradient(ellipse at top, #111325 0%, #05060a 60%);
+}
+.aurora span {
+  position: absolute;
+  border-radius: 9999px;
+  filter: blur(110px);
+  opacity: 0.3;
+  animation: drift 22s ease-in-out infinite alternate;
+}
+.aurora span:nth-child(1) { width: 46vw; height: 46vw; left: -10vw; top: -8vw; background: #1ed760; }
+.aurora span:nth-child(2) { width: 50vw; height: 50vw; right: -12vw; top: 10vw; background: #fa2d48; animation-delay: -6s; }
+.aurora span:nth-child(3) { width: 40vw; height: 40vw; left: 30vw; bottom: -20vw; background: #6d4aff; animation-delay: -12s; }
+@keyframes drift {
+  from { transform: translate3d(0, 0, 0) scale(1); }
+  to { transform: translate3d(4vw, 3vw, 0) scale(1.15); }
+}
+
+input[type="range"].wm-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 9999px;
+  background: linear-gradient(to right, #fff var(--p, 0%), rgba(255, 255, 255, 0.15) var(--p, 0%));
+  cursor: pointer;
+}
+input[type="range"].wm-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  height: 12px;
+  width: 12px;
+  border-radius: 9999px;
+  background: #fff;
+  box-shadow: 0 0 12px rgba(255, 255, 255, 0.6);
+}
+input[type="range"].wm-range::-moz-range-thumb {
+  height: 12px;
+  width: 12px;
+  border: 0;
+  border-radius: 9999px;
+  background: #fff;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aurora span { animation: none; }
+}
