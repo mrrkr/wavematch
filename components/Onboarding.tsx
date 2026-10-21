@@ -15,6 +15,9 @@ const URL_ERRORS: Record<string, string> = {
   spotify_denied: "Spotify access was cancelled. Connect again to continue.",
   state_mismatch: "That sign-in link expired. Please try connecting Spotify again.",
   spotify_token: "Spotify sign-in failed. Please try again.",
+  spotify_client: "Spotify rejected the app's credentials. Check SPOTIFY_CLIENT_ID and SPOTIFY_CLIENT_SECRET in Vercel (use the current secret), then redeploy.",
+  spotify_env: "SPOTIFY_CLIENT_ID or SPOTIFY_CLIENT_SECRET is missing in Vercel. Add it, then redeploy.",
+  session_secret: "SESSION_SECRET is missing or shorter than 32 characters in Vercel. Add it, then redeploy.",
 };
 
 export default function Onboarding({

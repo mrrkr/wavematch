@@ -24,8 +24,12 @@ export async function GET(req: NextRequest) {
     res.cookies.set(SESSION_COOKIE, seal(session), cookieOptions);
     res.cookies.delete(STATE_COOKIE);
     return res;
-  } catch (e) {
+  } catch (e: any) {
     console.error(e);
+    const msg = String(e?.message || "");
+    if (msg.includes("SESSION_SECRET")) return back("?error=session_secret");
+    if (msg.includes("Missing environment variable")) return back("?error=spotify_env");
+    if (msg.includes("invalid_client")) return back("?error=spotify_client");
     return back("?error=spotify_token");
   }
 }
