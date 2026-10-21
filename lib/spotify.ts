@@ -17,7 +17,7 @@ export const SCOPES = [
 ].join(" ");
 
 export function env(name: string): string {
-  const v = process.env[name];
+  const v = process.env[name]?.trim();
   if (!v) throw new Error(`Missing environment variable ${name}`);
   return v;
 }

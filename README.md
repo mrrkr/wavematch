@@ -71,7 +71,7 @@ Copy `.env.example` to `.env.local` and fill it in. In Vercel, add the same vari
 | `SPOTIFY_CLIENT_ID` | From the Spotify dashboard |
 | `SPOTIFY_CLIENT_SECRET` | From the Spotify dashboard |
 | `SPOTIFY_REDIRECT_URI` | `https://wavematch-bay.vercel.app/callback` (local: `http://127.0.0.1:3000/callback`) |
-| `SESSION_SECRET` | `openssl rand -base64 48` |
+| `SESSION_SECRET` | Optional. `openssl rand -base64 48`; if unset, derived from the Spotify client secret |
 | `APPLE_TEAM_ID` | Apple Team ID |
 | `APPLE_KEY_ID` | MusicKit key ID |
 | `APPLE_MUSIC_PRIVATE_KEY` | `base64 -i AuthKey_XXXX.p8 \| tr -d '\n'` (or the PEM with `\n` escapes) |

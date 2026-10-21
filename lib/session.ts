@@ -14,12 +14,15 @@ export type SpotifySession = {
   scope?: string;
 };
 
+// SESSION_SECRET is optional: without it the key is derived from the Spotify
+// client secret (server-only too). Rotating that secret then signs everyone out.
 function key(): Buffer {
-  const secret = process.env.SESSION_SECRET;
-  if (!secret || secret.length < 32) {
-    throw new Error("SESSION_SECRET must be set to a random string of 32+ characters");
+  const own = process.env.SESSION_SECRET?.trim();
+  const secret = own && own.length >= 32 ? own : process.env.SPOTIFY_CLIENT_SECRET?.trim();
+  if (!secret) {
+    throw new Error("Missing environment variable SPOTIFY_CLIENT_SECRET");
   }
-  return crypto.createHash("sha256").update(secret).digest();
+  return crypto.createHash("sha256").update(`wavematch-session:${secret}`).digest();
 }
 
 export function seal(data: SpotifySession): string {
