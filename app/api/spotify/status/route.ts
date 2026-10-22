@@ -6,7 +6,14 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   const res = await spotifyFetch("me");
   if (!res) return NextResponse.json({ connected: false });
-  if (!res.ok) return NextResponse.json({ connected: false, error: `Spotify returned ${res.status}` });
+  if (!res.ok) {
+    const body = await res.text();
+    let message = body;
+    try {
+      message = JSON.parse(body)?.error?.message || body;
+    } catch {}
+    return NextResponse.json({ connected: false, signedIn: true, status: res.status, error: message.slice(0, 300) });
+  }
   const me = await res.json();
   return NextResponse.json({
     connected: true,

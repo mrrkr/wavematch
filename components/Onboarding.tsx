@@ -8,7 +8,7 @@ import { checkAppleAccess, getMusicKit } from "@/lib/client/musickit";
 
 export type ConnectedUser = { id: string; name: string; image: string | null };
 
-type SpotifyPhase = "loading" | "disconnected" | "checking" | "ok" | "not_premium" | "unknown" | "error";
+type SpotifyPhase = "loading" | "disconnected" | "checking" | "ok" | "not_premium" | "unknown" | "error" | "blocked";
 type ApplePhase = "idle" | "working" | "ok" | "no_sub" | "error";
 
 const URL_ERRORS: Record<string, string> = {
@@ -47,6 +47,7 @@ export default function Onboarding({
       try {
         const r = await fetch("/api/spotify/status", { cache: "no-store" });
         const s = await r.json();
+        if (!s.connected && s.signedIn) return setSp({ phase: "blocked", msg: explainSpotifyError(s.status, s.error) });
         if (!s.connected) return setSp({ phase: "disconnected", msg: err ? URL_ERRORS[err] : undefined });
         setSp({ phase: "checking", user: s.user });
         const result = await verifySpotifyPremium(s.product);
@@ -106,7 +107,21 @@ export default function Onboarding({
   const spotifyDone = sp.phase === "ok";
 
   return (
-    <main ref={root} className="mx-auto flex min-h-screen max-w-5xl flex-col items-center justify-center px-4 py-16 sm:px-6">
+    <main ref={root} className="relative mx-auto flex min-h-screen max-w-5xl flex-col items-center justify-center px-4 py-16 sm:px-6">
+      {sp.user && (
+        <div className="glass absolute right-4 top-4 flex items-center gap-2 rounded-full py-1 pl-1 pr-3 text-sm sm:right-6">
+          {sp.user.image ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={sp.user.image} alt="" className="h-7 w-7 rounded-full object-cover" />
+          ) : (
+            <span className="flex h-7 w-7 items-center justify-center rounded-full bg-spotify text-xs font-semibold text-black">
+              {sp.user.name[0]?.toUpperCase()}
+            </span>
+          )}
+          <SpotifyLogo className="h-4 w-4 text-spotify" />
+          <span className="max-w-[12rem] truncate text-white/85">{sp.user.name}</span>
+        </div>
+      )}
       <div data-anim className="mb-12 text-center">
         <div className="mx-auto mb-6 flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-spotify/80 via-[#6d4aff]/70 to-apple/80 shadow-glow">
           <svg viewBox="0 0 24 24" className="h-8 w-8" fill="none" stroke="white" strokeWidth="2" strokeLinecap="round">
@@ -141,6 +156,13 @@ export default function Onboarding({
               title="Couldn't verify Premium"
               text="Spotify didn't confirm your plan. Use a desktop browser (Chrome, Edge, Firefox or Safari) with protected media enabled, then retry."
               action={<button className="btn-ghost" onClick={() => window.location.reload()}>Retry</button>}
+            />
+          )}
+          {sp.phase === "blocked" && (
+            <Blocked
+              title="Spotify blocked this login"
+              text={sp.msg || "Spotify refused the request."}
+              action={<button className="btn-ghost" onClick={onSignOut}>Try again</button>}
             />
           )}
           {(sp.phase === "disconnected" || sp.phase === "error") && (
@@ -204,6 +226,16 @@ export default function Onboarding({
       )}
     </main>
   );
+}
+
+function explainSpotifyError(status: number, message: string): string {
+  if (/premium subscription required for the owner/i.test(message)) {
+    return "The Spotify account that owns this app (in the Spotify Developer Dashboard) doesn't have Premium. Spotify blocks every login until the app owner has Premium. After upgrading it can take a few hours to start working.";
+  }
+  if (status === 403) {
+    return "This Spotify account isn't on the app's allowed list. Add its name and email under User Management in the Spotify Developer Dashboard, then try again.";
+  }
+  return message || `Spotify returned an error (${status}).`;
 }
 
 function StepHeader({ n, title, icon, done }: { n: number; title: string; icon: React.ReactNode; done: boolean }) {
