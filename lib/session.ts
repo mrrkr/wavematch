@@ -1,10 +1,11 @@
 import crypto from "crypto";
 
-// Spotify tokens live only in an AES-256-GCM encrypted, httpOnly cookie.
-// The browser can't read them; only our API routes can decrypt them.
+// Spotify tokens live only in an httpOnly cookie: page JavaScript can't read them,
+// only our API routes can. With SESSION_SECRET set, the cookie is also AES-256-GCM encrypted.
 
 export const SESSION_COOKIE = "wm_session";
 export const STATE_COOKIE = "wm_oauth_state";
+export const VERIFIER_COOKIE = "wm_pkce";
 const MAX_AGE = 60 * 60 * 24 * 180; // Spotify refresh token lifetime
 
 export type SpotifySession = {
@@ -14,29 +15,29 @@ export type SpotifySession = {
   scope?: string;
 };
 
-// SESSION_SECRET is optional: without it the key is derived from the Spotify
-// client secret (server-only too). Rotating that secret then signs everyone out.
-function key(): Buffer {
-  const own = process.env.SESSION_SECRET?.trim();
-  const secret = own && own.length >= 32 ? own : process.env.SPOTIFY_CLIENT_SECRET?.trim();
-  if (!secret) {
-    throw new Error("Missing environment variable SPOTIFY_CLIENT_SECRET");
-  }
+function key(): Buffer | null {
+  const secret = process.env.SESSION_SECRET?.trim();
+  if (!secret || secret.length < 32) return null;
   return crypto.createHash("sha256").update(`wavematch-session:${secret}`).digest();
 }
 
 export function seal(data: SpotifySession): string {
+  const k = key();
+  if (!k) return "p." + Buffer.from(JSON.stringify(data)).toString("base64url");
   const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv("aes-256-gcm", key(), iv);
+  const cipher = crypto.createCipheriv("aes-256-gcm", k, iv);
   const enc = Buffer.concat([cipher.update(JSON.stringify(data), "utf8"), cipher.final()]);
-  return Buffer.concat([iv, cipher.getAuthTag(), enc]).toString("base64url");
+  return "e." + Buffer.concat([iv, cipher.getAuthTag(), enc]).toString("base64url");
 }
 
 export function unseal(value: string | undefined): SpotifySession | null {
   if (!value) return null;
   try {
-    const raw = Buffer.from(value, "base64url");
-    const decipher = crypto.createDecipheriv("aes-256-gcm", key(), raw.subarray(0, 12));
+    if (value.startsWith("p.")) return JSON.parse(Buffer.from(value.slice(2), "base64url").toString("utf8"));
+    const k = key();
+    if (!k || !value.startsWith("e.")) return null;
+    const raw = Buffer.from(value.slice(2), "base64url");
+    const decipher = crypto.createDecipheriv("aes-256-gcm", k, raw.subarray(0, 12));
     decipher.setAuthTag(raw.subarray(12, 28));
     const dec = Buffer.concat([decipher.update(raw.subarray(28)), decipher.final()]);
     return JSON.parse(dec.toString("utf8")) as SpotifySession;

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { appUrl, exchangeCode } from "@/lib/spotify";
-import { SESSION_COOKIE, STATE_COOKIE, cookieOptions, seal } from "@/lib/session";
+import { SESSION_COOKIE, STATE_COOKIE, VERIFIER_COOKIE, cookieOptions, seal } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
@@ -14,22 +14,24 @@ export async function GET(req: NextRequest) {
 
   const code = searchParams.get("code");
   const state = searchParams.get("state");
-  if (!code || !state || state !== req.cookies.get(STATE_COOKIE)?.value) {
+  const verifier = req.cookies.get(VERIFIER_COOKIE)?.value;
+  if (!code || !state || !verifier || state !== req.cookies.get(STATE_COOKIE)?.value) {
     return back("?error=state_mismatch");
   }
 
   try {
-    const session = await exchangeCode(code, origin);
+    const session = await exchangeCode(code, verifier, origin);
     const res = back("");
     res.cookies.set(SESSION_COOKIE, seal(session), cookieOptions);
     res.cookies.delete(STATE_COOKIE);
+    res.cookies.delete(VERIFIER_COOKIE);
     return res;
   } catch (e: any) {
     console.error(e);
     const msg = String(e?.message || "");
-    if (msg.includes("SESSION_SECRET")) return back("?error=session_secret");
     if (msg.includes("Missing environment variable")) return back("?error=spotify_env");
     if (msg.includes("invalid_client")) return back("?error=spotify_client");
+    if (msg.includes("invalid_grant")) return back("?error=state_mismatch");
     return back("?error=spotify_token");
   }
 }

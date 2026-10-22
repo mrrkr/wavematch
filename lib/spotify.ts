@@ -33,10 +33,6 @@ export function redirectUri(requestOrigin?: string): string {
   return process.env.SPOTIFY_REDIRECT_URI?.trim().replace(/\/+$/, "") || `${appUrl(requestOrigin)}/callback`;
 }
 
-function basicAuth() {
-  return "Basic " + Buffer.from(`${env("SPOTIFY_CLIENT_ID")}:${env("SPOTIFY_CLIENT_SECRET")}`).toString("base64");
-}
-
 type TokenResponse = {
   access_token: string;
   refresh_token?: string;
@@ -44,19 +40,25 @@ type TokenResponse = {
   scope?: string;
 };
 
+// Authorization Code with PKCE: no client secret is needed (or stored) anywhere.
 async function tokenRequest(body: Record<string, string>): Promise<TokenResponse> {
   const res = await fetch(`${ACCOUNTS}/api/token`, {
     method: "POST",
-    headers: { Authorization: basicAuth(), "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams(body),
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ ...body, client_id: env("SPOTIFY_CLIENT_ID") }),
     cache: "no-store",
   });
   if (!res.ok) throw new Error(`Spotify token request failed (${res.status}): ${await res.text()}`);
   return res.json();
 }
 
-export async function exchangeCode(code: string, requestOrigin?: string): Promise<SpotifySession> {
-  const t = await tokenRequest({ grant_type: "authorization_code", code, redirect_uri: redirectUri(requestOrigin) });
+export async function exchangeCode(code: string, verifier: string, requestOrigin?: string): Promise<SpotifySession> {
+  const t = await tokenRequest({
+    grant_type: "authorization_code",
+    code,
+    redirect_uri: redirectUri(requestOrigin),
+    code_verifier: verifier,
+  });
   return {
     accessToken: t.access_token,
     refreshToken: t.refresh_token!,

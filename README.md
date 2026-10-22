@@ -17,7 +17,7 @@ Browse with Spotify, listen on Apple Music. WaveMatch reads your Spotify library
 app/
   page.tsx                         Connect screen → player
   callback/route.ts                Spotify OAuth redirect (…/callback)
-  api/auth/spotify/login/route.ts  Starts Spotify OAuth (CSRF state cookie)
+  api/auth/spotify/login/route.ts  Starts Spotify OAuth with PKCE (CSRF state cookie)
   api/auth/logout/route.ts         Clears the session
   api/spotify/status/route.ts      Who is signed in (+ plan, when Spotify provides it)
   api/spotify/token/route.ts       Short-lived access token for the Premium check
@@ -39,7 +39,8 @@ lib/
 
 ## How tokens are handled
 
-- Spotify access + refresh tokens are stored only in an encrypted, httpOnly, SameSite=Lax cookie. Browser JavaScript can't read the refresh token.
+- Spotify login uses the Authorization Code flow with PKCE, so no client secret is needed or stored.
+- Spotify access + refresh tokens are stored only in an httpOnly, SameSite=Lax cookie (AES-256-GCM encrypted when `SESSION_SECRET` is set). Browser JavaScript can't read the refresh token.
 - Every Spotify call goes through `/api/spotify/*`, which refreshes the access token when it has under a minute left (or after a 401) and re-saves the cookie, so expiry is invisible to the user.
 - The Apple Music developer token is signed on the server from your `.p8` key; the key never leaves the server. MusicKit stores the user's Music User Token itself.
 
@@ -69,9 +70,8 @@ Copy `.env.example` to `.env.local` and fill it in. In Vercel, add the same vari
 |---|---|
 | `NEXT_PUBLIC_APP_URL` | `https://wavematch-bay.vercel.app` (local: `http://127.0.0.1:3000`) |
 | `SPOTIFY_CLIENT_ID` | From the Spotify dashboard |
-| `SPOTIFY_CLIENT_SECRET` | From the Spotify dashboard |
 | `SPOTIFY_REDIRECT_URI` | `https://wavematch-bay.vercel.app/callback` (local: `http://127.0.0.1:3000/callback`) |
-| `SESSION_SECRET` | Optional. `openssl rand -base64 48`; if unset, derived from the Spotify client secret |
+| `SESSION_SECRET` | Optional, recommended. `openssl rand -base64 48`; encrypts the session cookie |
 | `APPLE_TEAM_ID` | Apple Team ID |
 | `APPLE_KEY_ID` | MusicKit key ID |
 | `APPLE_MUSIC_PRIVATE_KEY` | `base64 -i AuthKey_XXXX.p8 \| tr -d '\n'` (or the PEM with `\n` escapes) |
