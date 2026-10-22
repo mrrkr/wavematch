@@ -1,6 +1,6 @@
 /*
  WaveMatch Sync: plays whatever Spotify is playing in the Apple Music app.
- Compiled with Cherri (github.com/electrikmilk/cherri) by `npm run shortcut`.
+ Compiled with Cherri (github.com/electrikmilk/cherri) by scripts/build-shortcut.py.
  /api/shortcut fills in the site's URL and the person's key, signs it and serves it for one-tap install.
 */
 
@@ -19,6 +19,7 @@ if @key !contains "wmp." {
     stop()
 }
 const api = "__WAVEMATCH_ORIGIN__/api/phone"
+showNotification("Connected to your Spotify. Play anything there and it plays here in Apple Music. Keep this shortcut running.", "WaveMatch is on")
 
 @last = ""
 repeat i for 5000 {
@@ -47,6 +48,9 @@ repeat i for 5000 {
                 "WFItemLimit": 1
             })
             playMusic(found)
+            const title = getValue(data, "title")
+            const artist = getValue(data, "artist")
+            showNotification("{artist}", "Now playing: {title}")
         }
     }
     wait(4)

@@ -80,6 +80,7 @@ export async function GET(req: NextRequest) {
 
   out.song = `${track.id}:${hit?.id ?? "search"}`;
   out.query = hit ? `${hit.name} ${hit.artist}` : `${track.name} ${track.artists[0] || ""}`.trim();
+  console.log(`phone: new track, ${hit ? "matched on Apple Music" : "no Apple match, searching by name"}`);
   out.title = track.name;
   out.artist = track.artists.join(", ");
   return NextResponse.json(out);
