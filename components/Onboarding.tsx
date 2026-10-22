@@ -21,6 +21,7 @@ const URL_ERRORS: Record<string, string> = {
   spotify_token: "Spotify sign-in failed. Please try again.",
   spotify_client: "Spotify rejected the app's client ID. Check SPOTIFY_CLIENT_ID in Vercel, then redeploy.",
   spotify_env: "SPOTIFY_CLIENT_ID is missing in Vercel. Add it, then redeploy.",
+  phone_secret: "iPhone sync needs SPOTIFY_CLIENT_SECRET in Vercel. Add it, redeploy, then tap iPhone sync again.",
 };
 
 export default function Onboarding({
@@ -144,7 +145,7 @@ export default function Onboarding({
         </p>
       </div>
 
-      <div className="grid w-full gap-5 md:grid-cols-2">
+      <div className="grid w-full grid-cols-1 gap-5 md:grid-cols-2 [&>*]:min-w-0">
         {/* Step 1 */}
         <div data-anim>
         <section className={`glass h-full p-6 sm:p-8 ${spotifyDone ? "shadow-glowGreen" : ""}`}>

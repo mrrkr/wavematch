@@ -289,9 +289,10 @@ export default function Dashboard({
   });
 
   const current = index >= 0 ? queue[index] : null;
+  const [menu, setMenu] = useState(false);
 
   return (
-    <div ref={root} className="mx-auto flex min-h-screen max-w-[1500px] flex-col px-4 pb-6 pt-4 sm:px-6 lg:h-screen">
+    <div ref={root} className="safe-x mx-auto flex min-h-screen max-w-[1500px] flex-col px-4 pb-6 pt-4 sm:px-6 lg:h-screen">
       <header className="mb-4 flex items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-spotify/80 via-[#6d4aff]/70 to-apple/80">
@@ -299,35 +300,57 @@ export default function Dashboard({
               <path d="M2 12c2.5-5 5-5 7.5 0s5 5 7.5 0 3.5-3 5-1.5" />
             </svg>
           </div>
-          <span className="text-lg font-semibold tracking-tight">WaveMatch</span>
+          <span className="hidden text-lg font-semibold tracking-tight min-[400px]:inline">WaveMatch</span>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2 sm:gap-3">
           <button
             onClick={() => {
               lastFollowed.current = null;
               setFollow((f) => !f);
             }}
-            className={`btn px-4 py-2 text-xs ${follow ? "bg-spotify text-black" : "border border-white/10 bg-white/5 text-white/70 hover:bg-white/10"}`}
+            className={`btn px-3 py-2 text-xs sm:px-4 ${follow ? "bg-spotify text-black" : "border border-white/10 bg-white/5 text-white/70 hover:bg-white/10"}`}
             title="Play whatever your Spotify is playing on Apple Music"
           >
             <span className={`h-2 w-2 rounded-full ${follow ? "animate-pulse bg-black" : "bg-white/40"}`} />
-            {follow ? "Following Spotify" : "Follow Spotify"}
+            <span className="sm:hidden">{follow ? "Live" : "Follow"}</span>
+            <span className="hidden sm:inline">{follow ? "Following Spotify" : "Follow Spotify"}</span>
           </button>
-          <button onClick={onPhoneSync} className="btn-ghost px-4 py-2 text-xs" title="Play Spotify songs in the Apple Music app on your iPhone">
-            iPhone sync
+          <button
+            onClick={onPhoneSync}
+            className="btn-ghost px-3 py-2 text-xs sm:px-4"
+            title="Play Spotify songs in the Apple Music app on your iPhone"
+            aria-label="iPhone sync"
+          >
+            <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+              <rect x="6" y="2" width="12" height="20" rx="3" />
+              <path d="M11 18h2" />
+            </svg>
+            <span className="hidden sm:inline">iPhone sync</span>
           </button>
-          <div className="glass flex items-center gap-2 rounded-full py-1 pl-1 pr-3 text-sm">
-            {user.image ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={user.image} alt="" className="h-7 w-7 rounded-full object-cover" />
-            ) : (
-              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-white/10 text-xs">{user.name[0]}</span>
+          <div className="relative">
+            <button
+              onClick={() => setMenu((m) => !m)}
+              className="glass flex items-center gap-2 rounded-full p-1 text-sm sm:pr-3"
+              aria-label="Account"
+            >
+              {user.image ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={user.image} alt="" className="h-7 w-7 rounded-full object-cover" />
+              ) : (
+                <span className="flex h-7 w-7 items-center justify-center rounded-full bg-white/10 text-xs">{user.name[0]}</span>
+              )}
+              <span className="hidden max-w-[10rem] truncate text-white/80 sm:inline">{user.name}</span>
+            </button>
+            {menu && <div className="fixed inset-0 z-30" onClick={() => setMenu(false)} />}
+            {menu && (
+              <div className="glass-strong absolute right-0 top-11 z-40 w-48 rounded-2xl p-2 text-sm">
+                <div className="truncate px-3 py-2 text-white/60">{user.name}</div>
+                <button onClick={onSignOut} className="w-full rounded-xl px-3 py-2 text-left text-white/85 hover:bg-white/10">
+                  Sign out
+                </button>
+              </div>
             )}
-            <span className="max-w-[10rem] truncate text-white/80">{user.name}</span>
           </div>
-          <button onClick={onSignOut} className="btn-ghost px-4 py-2 text-xs">
-            Sign out
-          </button>
         </div>
       </header>
 
@@ -345,11 +368,11 @@ export default function Dashboard({
         </div>
       )}
 
-      <div className="grid min-h-0 flex-1 gap-4 lg:grid-cols-2">
-        <div data-panel className="order-2 min-h-[60vh] lg:order-1 lg:min-h-0">
+      <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 lg:grid-cols-2">
+        <div data-panel className="order-2 min-h-[60vh] min-w-0 lg:order-1 lg:min-h-0">
           <Library onPlay={startQueue} currentId={current?.id ?? null} matches={matches} playing={playing} />
         </div>
-        <div data-panel className="order-1 lg:order-2 lg:min-h-0">
+        <div data-panel className="order-1 min-w-0 lg:order-2 lg:min-h-0">
           <PlayerPanel
             track={current}
             song={song}

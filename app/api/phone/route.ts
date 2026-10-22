@@ -1,10 +1,10 @@
+import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { API, refresh } from "@/lib/spotify";
-import { phoneKey, readPhoneKey } from "@/lib/phone";
+import { readPhoneKey } from "@/lib/phone";
 import { best, normalize } from "@/lib/matchCore";
 import { searchItunes } from "@/lib/client/itunes";
 import type { Track } from "@/lib/client/types";
-import type { SpotifySession } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
@@ -12,38 +12,37 @@ export const dynamic = "force-dynamic";
 // already matched to Apple Music:
 //   song   "<spotify id>:<apple id>" (changes when the track changes; "" when nothing is playing)
 //   query  "<title> <artist>" as Apple names it, for the shortcut's Search iTunes Store step
-//   key    a replacement phone key, only when Spotify's tokens were refreshed
 //   stop   "yes" (with message) when the shortcut should quit
 const stop = (message: string) => NextResponse.json({ stop: "yes", message });
 
-export async function GET(req: NextRequest) {
-  const key = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "").trim();
-  let session = readPhoneKey(key);
-  if (!session) return stop("This iPhone isn't linked yet. Open WaveMatch on your iPhone and tap \"Set up iPhone sync\".");
+// Access tokens per phone key, reused while this server instance stays warm.
+const tokens = new Map<string, { token: string; expiresAt: number }>();
 
-  let rotated = false;
-  const renew = async (s: SpotifySession) => {
-    rotated = true;
-    return refresh(s);
-  };
-  const nowPlaying = (s: SpotifySession) =>
-    fetch(`${API}/me/player/currently-playing`, { headers: { Authorization: `Bearer ${s.accessToken}` }, cache: "no-store" });
+async function accessToken(refreshToken: string, force = false): Promise<string> {
+  const id = crypto.createHash("sha256").update(refreshToken).digest("hex");
+  const hit = tokens.get(id);
+  if (hit && !force && hit.expiresAt - Date.now() > 60_000) return hit.token;
+  const s = await refresh({ accessToken: "", refreshToken, expiresAt: 0 }, true);
+  tokens.set(id, { token: s.accessToken, expiresAt: s.expiresAt });
+  return s.accessToken;
+}
+
+export async function GET(req: NextRequest) {
+  const refreshToken = readPhoneKey((req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "").trim());
+  if (!refreshToken) return stop("This shortcut isn't linked. Open WaveMatch on your iPhone, tap \"iPhone sync\" and install it again.");
+
+  const nowPlaying = (token: string) =>
+    fetch(`${API}/me/player/currently-playing`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
 
   let res: Response;
   try {
-    if (session.expiresAt - Date.now() < 60_000) session = await renew(session);
-    res = await nowPlaying(session);
-    if (res.status === 401) {
-      session = await renew(session);
-      res = await nowPlaying(session);
-    }
+    res = await nowPlaying(await accessToken(refreshToken));
+    if (res.status === 401) res = await nowPlaying(await accessToken(refreshToken, true));
   } catch {
-    return stop("Spotify signed this iPhone out. Open WaveMatch on your iPhone and tap \"Set up iPhone sync\" again.");
+    return stop("Spotify signed this shortcut out. Open WaveMatch on your iPhone, tap \"iPhone sync\" and install it again.");
   }
 
   const out: Record<string, string> = { song: "" };
-  if (rotated) out.key = phoneKey(session);
-
   if (res.status === 403) {
     return stop("Spotify blocked this account. It must be on the app's User Management list, and the app owner needs Premium.");
   }

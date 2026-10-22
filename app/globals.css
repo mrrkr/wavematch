@@ -88,3 +88,17 @@ input[type="range"].wm-range::-moz-range-thumb {
 @media (prefers-reduced-motion: reduce) {
   .aurora span { animation: none; }
 }
+
+/* iPhone home-screen app: keep content clear of the notch and home indicator. */
+@layer utilities {
+  .safe-x {
+    padding-left: max(1rem, env(safe-area-inset-left));
+    padding-right: max(1rem, env(safe-area-inset-right));
+  }
+}
+@media (display-mode: standalone) {
+  body {
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+}

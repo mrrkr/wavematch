@@ -1,34 +1,24 @@
 /*
  WaveMatch Sync: plays whatever Spotify is playing in the Apple Music app.
  Compiled with Cherri (github.com/electrikmilk/cherri) by `npm run shortcut`.
- /api/shortcut fills in the site's URL, signs it and serves it for one-tap install.
+ /api/shortcut fills in the site's URL and the person's key, signs it and serves it for one-tap install.
 */
 
 #define name WaveMatch Sync
 #define color red
 #define glyph musicNote
 
-#include 'actions/documents'
-#include 'actions/sharing'
 #include 'actions/music'
 #include 'actions/web'
 #include 'actions/text'
 
-const api = "__WAVEMATCH_ORIGIN__/api/phone"
-
-const savedFile = getFile("WaveMatch-key.txt", nil, false)
-@key = getText(savedFile)
-
-// First run: the website copied this iPhone's personal sync key to the clipboard.
+// Filled in per person by /api/shortcut: their encrypted Spotify key for this shortcut.
+@key = "__WAVEMATCH_KEY__"
 if @key !contains "wmp." {
-    const clip = getClipboard()
-    @key = getText(clip)
-    if @key !contains "wmp." {
-        alert("Open WaveMatch on this iPhone, tap \"Set up iPhone sync\", then run this shortcut again.", "WaveMatch")
-        stop()
-    }
-    saveFile("WaveMatch-key.txt", @key, true)
+    alert("This shortcut isn't linked. Open WaveMatch on your iPhone, tap the phone button and install it again.", "WaveMatch")
+    stop()
 }
+const api = "__WAVEMATCH_ORIGIN__/api/phone"
 
 @last = ""
 repeat i for 5000 {
@@ -44,14 +34,6 @@ repeat i for 5000 {
         const why = getValue(data, "message")
         alert("{why}", "WaveMatch")
         stop()
-    }
-
-    // Spotify sometimes rotates its token; the server hands back the new key.
-    const newKey = getValue(data, "key")
-    @nk = "{newKey}"
-    if @nk contains "wmp." {
-        @key = @nk
-        saveFile("WaveMatch-key.txt", @key, true)
     }
 
     const song = getValue(data, "song")

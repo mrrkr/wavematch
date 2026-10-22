@@ -15,18 +15,18 @@ export async function GET(req: NextRequest) {
 
   const code = searchParams.get("code");
   const state = searchParams.get("state");
+  const forPhone = req.cookies.get(PURPOSE_COOKIE)?.value === "phone";
   const verifier = req.cookies.get(VERIFIER_COOKIE)?.value;
-  if (!code || !state || !verifier || state !== req.cookies.get(STATE_COOKIE)?.value) {
+  if (!code || !state || (!verifier && !forPhone) || state !== req.cookies.get(STATE_COOKIE)?.value) {
     return back("?error=state_mismatch");
   }
 
   try {
-    const session = await exchangeCode(code, verifier, origin);
-    const forPhone = req.cookies.get(PURPOSE_COOKIE)?.value === "phone";
+    const session = await exchangeCode(code, forPhone ? null : verifier!, origin);
     const res = back(forPhone ? "?phone=ready" : "");
     if (forPhone) {
       // Picked up once by /api/phone/key, which hands it to the page to copy for the shortcut.
-      res.cookies.set(PHONE_KEY_COOKIE, phoneKey(session), { ...cookieOptions, maxAge: 600 });
+      res.cookies.set(PHONE_KEY_COOKIE, phoneKey(session.refreshToken), { ...cookieOptions, maxAge: 600 });
       res.cookies.delete(PURPOSE_COOKIE);
     } else {
       res.cookies.set(SESSION_COOKIE, seal(session), cookieOptions);
@@ -37,6 +37,7 @@ export async function GET(req: NextRequest) {
   } catch (e: any) {
     console.error(e);
     const msg = String(e?.message || "");
+    if (msg.includes("SPOTIFY_CLIENT_SECRET")) return back("?error=phone_secret");
     if (msg.includes("Missing environment variable")) return back("?error=spotify_env");
     if (msg.includes("invalid_client")) return back("?error=spotify_client");
     if (msg.includes("invalid_grant")) return back("?error=state_mismatch");
