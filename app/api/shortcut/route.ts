@@ -39,6 +39,9 @@ export async function GET(req: NextRequest) {
     });
   } catch (e) {
     console.error(e);
-    return NextResponse.json({ error: "Couldn't prepare the shortcut right now. Try again in a minute." }, { status: 502 });
+    return NextResponse.json(
+      { error: "Couldn't prepare the shortcut right now. Try again in a minute.", detail: String((e as Error)?.message || e) },
+      { status: 502 },
+    );
   }
 }
