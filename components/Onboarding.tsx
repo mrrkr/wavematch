@@ -6,6 +6,9 @@ import { AlertIcon, AppleMusicLogo, CheckIcon, Spinner, SpotifyLogo } from "./Ic
 import { verifySpotifyPremium } from "@/lib/client/premium";
 import { checkAppleAccess, getMusicKit } from "@/lib/client/musickit";
 
+// Premium gates are off unless NEXT_PUBLIC_REQUIRE_PREMIUM=true is set in Vercel.
+const REQUIRE_PREMIUM = process.env.NEXT_PUBLIC_REQUIRE_PREMIUM === "true";
+
 export type ConnectedUser = { id: string; name: string; image: string | null };
 
 type SpotifyPhase = "loading" | "disconnected" | "checking" | "ok" | "not_premium" | "unknown" | "error" | "blocked";
@@ -27,7 +30,7 @@ export default function Onboarding({
   onSignOut: () => void;
 }) {
   const [sp, setSp] = useState<{ phase: SpotifyPhase; user?: ConnectedUser; msg?: string }>({ phase: "loading" });
-  const [am, setAm] = useState<{ phase: ApplePhase; msg?: string }>({ phase: "idle" });
+  const [am, setAm] = useState<{ phase: ApplePhase; msg?: string; previewOnly?: boolean }>({ phase: "idle" });
   const musicRef = useRef<any>(null);
   const root = useRef<HTMLDivElement>(null);
   const autoTried = useRef(false);
@@ -49,6 +52,7 @@ export default function Onboarding({
         const s = await r.json();
         if (!s.connected && s.signedIn) return setSp({ phase: "blocked", msg: explainSpotifyError(s.status, s.error) });
         if (!s.connected) return setSp({ phase: "disconnected", msg: err ? URL_ERRORS[err] : undefined });
+        if (!REQUIRE_PREMIUM) return setSp({ phase: "ok", user: s.user });
         setSp({ phase: "checking", user: s.user });
         const result = await verifySpotifyPremium(s.product);
         setSp({
@@ -72,7 +76,7 @@ export default function Onboarding({
       }
       const access = await checkAppleAccess(music);
       if (access === "subscriber") setAm({ phase: "ok" });
-      else if (access === "no_subscription") setAm({ phase: "no_sub" });
+      else if (access === "no_subscription") setAm(REQUIRE_PREMIUM ? { phase: "no_sub" } : { phase: "ok", previewOnly: true });
       else setAm({ phase: "idle", msg: interactive ? "Apple Music sign-in was cancelled." : undefined });
     } catch (e: any) {
       setAm({ phase: "error", msg: e?.message || "Apple Music sign-in failed." });
@@ -81,7 +85,7 @@ export default function Onboarding({
 
   // 2) If the user already authorized Apple Music on this browser, re-check silently.
   useEffect(() => {
-    if (sp.phase === "ok" && !autoTried.current) {
+    if ((sp.phase === "ok" || !REQUIRE_PREMIUM) && !autoTried.current) {
       autoTried.current = true;
       verifyApple(false);
     }
@@ -130,7 +134,7 @@ export default function Onboarding({
         </div>
         <h1 className="text-4xl font-semibold tracking-tight sm:text-6xl">WaveMatch</h1>
         <p className="mx-auto mt-4 max-w-md text-base text-white/60 sm:text-lg">
-          Pick music in Spotify. Hear it on Apple Music. Requires Premium on both.
+          Pick music in Spotify. Hear it on Apple Music.{REQUIRE_PREMIUM ? " Requires Premium on both." : ""}
         </p>
       </div>
 
@@ -138,12 +142,12 @@ export default function Onboarding({
         {/* Step 1 */}
         <div data-anim>
         <section className={`glass h-full p-6 sm:p-8 ${spotifyDone ? "shadow-glowGreen" : ""}`}>
-          <StepHeader n={1} title="Spotify Premium" icon={<SpotifyLogo className="h-6 w-6 text-spotify" />} done={spotifyDone} />
+          <StepHeader n={1} title={REQUIRE_PREMIUM ? "Spotify Premium" : "Spotify"} icon={<SpotifyLogo className="h-6 w-6 text-spotify" />} done={spotifyDone} />
           <p className="mb-6 text-sm text-white/55">Your library, playlists and listening history. Used to choose what plays.</p>
 
           {sp.phase === "loading" && <Status spinner text="Checking your session…" />}
           {sp.phase === "checking" && <Status spinner text={`Hi ${sp.user?.name}. Verifying Premium…`} />}
-          {sp.phase === "ok" && <Status ok text={`Connected as ${sp.user?.name} · Premium`} />}
+          {sp.phase === "ok" && <Status ok text={`Connected as ${sp.user?.name}${REQUIRE_PREMIUM ? " · Premium" : ""}`} />}
           {sp.phase === "not_premium" && (
             <Blocked
               title="Spotify Premium required"
@@ -179,13 +183,21 @@ export default function Onboarding({
         {/* Step 2 */}
         <div data-anim>
         <section
-          className={`glass h-full p-6 transition-opacity sm:p-8 ${spotifyDone ? "" : "pointer-events-none opacity-40"} ${am.phase === "ok" ? "shadow-glow" : ""}`}
+          className={`glass h-full p-6 transition-opacity sm:p-8 ${spotifyDone || !REQUIRE_PREMIUM ? "" : "pointer-events-none opacity-40"} ${am.phase === "ok" ? "shadow-glow" : ""}`}
         >
           <StepHeader n={2} title="Apple Music" icon={<AppleMusicLogo className="h-6 w-6 text-apple" />} done={am.phase === "ok"} />
           <p className="mb-6 text-sm text-white/55">The playback engine. Every track you pick is matched and played here.</p>
 
           {am.phase === "working" && <Status spinner text="Connecting to Apple Music…" />}
-          {am.phase === "ok" && <Status ok text="Apple Music subscription active" />}
+          {am.phase === "ok" && (
+            <>
+              <Status
+                ok
+                text={am.previewOnly ? "Apple Music connected (no subscription found, 30-second previews only)" : "Apple Music connected"}
+              />
+              <AppleTest music={musicRef.current} />
+            </>
+          )}
           {am.phase === "no_sub" && (
             <Blocked
               title="Apple Music subscription required"
@@ -207,7 +219,7 @@ export default function Onboarding({
             <>
               {am.msg && <p className="mb-4 text-sm text-apple">{am.msg}</p>}
               <button
-                disabled={!spotifyDone}
+                disabled={REQUIRE_PREMIUM && !spotifyDone}
                 onClick={() => verifyApple(true)}
                 className="btn bg-gradient-to-r from-apple to-[#fb5c74] text-white hover:brightness-110"
               >
@@ -225,6 +237,60 @@ export default function Onboarding({
         </button>
       )}
     </main>
+  );
+}
+
+/** Quick standalone check that Apple Music search + playback work, without Spotify. */
+function AppleTest({ music }: { music: any }) {
+  const [term, setTerm] = useState("Blinding Lights The Weeknd");
+  const [state, setState] = useState<{ busy?: boolean; text?: string; error?: boolean }>({});
+  const [playing, setPlaying] = useState(false);
+
+  async function run() {
+    if (!music) return;
+    setState({ busy: true });
+    try {
+      const sf = music.storefrontId || "us";
+      const r = await music.api.music(`/v1/catalog/${sf}/search`, { term, types: "songs", limit: 1 });
+      const song = r?.data?.results?.songs?.data?.[0];
+      if (!song) return setState({ text: "No song found on Apple Music for that search.", error: true });
+      await music.setQueue({ song: song.id, startPlaying: true });
+      await music.play().catch(() => {});
+      setPlaying(true);
+      setState({ text: `Playing on Apple Music: ${song.attributes.name} by ${song.attributes.artistName}` });
+    } catch (e: any) {
+      setState({ text: `Apple Music error: ${e?.message || e?.errorCode || "playback failed"}`, error: true });
+    }
+  }
+
+  return (
+    <div className="mt-5 rounded-2xl border border-white/10 bg-white/[0.03] p-4">
+      <div className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-white/45">Test Apple Music</div>
+      <div className="flex gap-2">
+        <input
+          value={term}
+          onChange={(e) => setTerm(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && run()}
+          className="min-w-0 flex-1 rounded-full border border-white/10 bg-black/30 px-4 py-2 text-sm outline-none focus:border-white/30"
+          aria-label="Song to test"
+        />
+        <button onClick={run} disabled={state.busy} className="btn bg-white px-4 py-2 text-black">
+          {state.busy ? <Spinner /> : "Play"}
+        </button>
+        {playing && (
+          <button
+            onClick={() => {
+              music.pause();
+              setPlaying(false);
+            }}
+            className="btn-ghost px-4 py-2"
+          >
+            Stop
+          </button>
+        )}
+      </div>
+      {state.text && <p className={`mt-3 text-sm ${state.error ? "text-apple" : "text-white/75"}`}>{state.text}</p>}
+    </div>
   );
 }
 
