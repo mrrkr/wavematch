@@ -4,10 +4,19 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import gsap from "gsap";
 import { AlertIcon, BackIcon, PlayIcon, Spinner, SpotifyLogo } from "./Icons";
 import type { MatchState, Playlist, Track } from "@/lib/client/types";
-import { SpotifyError, getLikedTracks, getPlaylistTracks, getPlaylists, getRecentTracks, type Page } from "@/lib/client/spotifyApi";
+import {
+  SpotifyError,
+  getLikedTracks,
+  getPlaylistTracks,
+  getPlaylists,
+  getRecentTracks,
+  searchTracks,
+  type Page,
+} from "@/lib/client/spotifyApi";
 
-type Tab = "playlists" | "recent" | "liked";
+type Tab = "search" | "playlists" | "recent" | "liked";
 const TABS: { id: Tab; label: string }[] = [
+  { id: "search", label: "Search" },
   { id: "playlists", label: "Playlists" },
   { id: "recent", label: "Recently played" },
   { id: "liked", label: "Liked songs" },
@@ -19,14 +28,20 @@ const empty = <T,>(): ListState<T> => ({ items: [], next: 0, loading: false });
 function useList<T>(fetcher: (offset: number) => Promise<Page<T>>, key: string) {
   const [s, setS] = useState<ListState<T>>(empty);
   const busy = useRef(false);
+  const currentKey = useRef(key);
+  currentKey.current = key;
   const load = useCallback(async () => {
     if (busy.current) return;
     busy.current = true;
+    const startedFor = key;
     setS((p) => ({ ...p, loading: true, error: undefined }));
     try {
       const page = await fetcher(s.next ?? 0);
+      // A newer search replaced this one while it was loading.
+      if (currentKey.current !== startedFor) return;
       setS((p) => ({ items: [...p.items, ...page.items], next: page.next, loading: false }));
     } catch (e: any) {
+      if (currentKey.current !== startedFor) return;
       const msg =
         e instanceof SpotifyError && e.status === 403
           ? "Spotify only lets apps open playlists you own or collaborate on. Followed and Spotify-made playlists can't be read."
@@ -37,7 +52,10 @@ function useList<T>(fetcher: (offset: number) => Promise<Page<T>>, key: string) 
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [s.next, key]);
-  useEffect(() => setS(empty()), [key]);
+  useEffect(() => {
+    busy.current = false;
+    setS(empty());
+  }, [key]);
   return [s, load] as const;
 }
 
@@ -54,20 +72,47 @@ export default function Library({
 }) {
   const [tab, setTab] = useState<Tab>("playlists");
   const [open, setOpen] = useState<Playlist | null>(null);
+  const [draft, setDraft] = useState("");
+  const [query, setQuery] = useState("");
   const body = useRef<HTMLDivElement>(null);
+
+  // Search as you type, with a short pause so we don't hit Spotify on every key.
+  useEffect(() => {
+    const t = setTimeout(() => setQuery(draft.trim()), 400);
+    return () => clearTimeout(t);
+  }, [draft]);
 
   const [playlists, loadPlaylists] = useList<Playlist>((o) => getPlaylists(o), "playlists");
   const [recent, loadRecent] = useList<Track>(() => getRecentTracks(), "recent");
   const [liked, loadLiked] = useList<Track>((o) => getLikedTracks(o), "liked");
   const [plTracks, loadPlTracks] = useList<Track>((o) => getPlaylistTracks(open!.id, o), open?.id ?? "none");
+  const [found, loadFound] = useList<Track>((o) => searchTracks(query, o), `search:${query}`);
 
-  const active = open ? plTracks : tab === "playlists" ? playlists : tab === "recent" ? recent : liked;
-  const loadActive = open ? loadPlTracks : tab === "playlists" ? loadPlaylists : tab === "recent" ? loadRecent : loadLiked;
+  const active = open
+    ? plTracks
+    : tab === "search"
+      ? found
+      : tab === "playlists"
+        ? playlists
+        : tab === "recent"
+          ? recent
+          : liked;
+  const loadActive = open
+    ? loadPlTracks
+    : tab === "search"
+      ? loadFound
+      : tab === "playlists"
+        ? loadPlaylists
+        : tab === "recent"
+          ? loadRecent
+          : loadLiked;
+  const searchIdle = !open && tab === "search" && !query;
 
   // First page for each view
   useEffect(() => {
+    if (searchIdle) return;
     if (active.items.length === 0 && active.next === 0 && !active.loading && !active.error) loadActive();
-  }, [active, loadActive]);
+  }, [active, loadActive, searchIdle]);
 
   useEffect(() => {
     if (!body.current) return;
@@ -75,7 +120,7 @@ export default function Library({
     gsap.fromTo(body.current, { opacity: 0, x: open ? 24 : -12 }, { opacity: 1, x: 0, duration: 0.5, ease: "expo.out" });
   }, [tab, open]);
 
-  const label = open ? open.name : TABS.find((t) => t.id === tab)!.label;
+  const label = open ? open.name : tab === "search" ? `Search: ${query}` : TABS.find((t) => t.id === tab)!.label;
 
   return (
     <section className="glass flex h-full min-h-0 flex-col overflow-hidden">
@@ -115,6 +160,31 @@ export default function Library({
               {t.label}
             </button>
           ))}
+        </div>
+      )}
+
+      {!open && tab === "search" && (
+        <div className="px-4 pb-2">
+          <div className="flex items-center gap-2 rounded-full border border-white/10 bg-black/30 px-4 py-2 focus-within:border-white/30">
+            <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0 text-white/50" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+              <circle cx="11" cy="11" r="7" />
+              <path d="m20 20-3.5-3.5" />
+            </svg>
+            <input
+              autoFocus
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && setQuery(draft.trim())}
+              placeholder="Search songs or artists on Spotify"
+              className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-white/35"
+              aria-label="Search Spotify"
+            />
+            {draft && (
+              <button onClick={() => setDraft("")} className="text-xs text-white/50 hover:text-white" aria-label="Clear search">
+                Clear
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -162,8 +232,9 @@ export default function Library({
             <AlertIcon className="mt-0.5 h-4 w-4 shrink-0 text-apple" /> {active.error}
           </div>
         )}
-        {!active.loading && !active.error && active.next === null && active.items.length === 0 && (
-          <p className="py-10 text-center text-sm text-white/40">Nothing here yet.</p>
+        {searchIdle && <p className="py-10 text-center text-sm text-white/40">Type a song or artist to search Spotify.</p>}
+        {!searchIdle && !active.loading && !active.error && active.next === null && active.items.length === 0 && (
+          <p className="py-10 text-center text-sm text-white/40">{tab === "search" && !open ? "No songs found." : "Nothing here yet."}</p>
         )}
         {!active.loading && !!active.next && (
           <div className="flex justify-center py-4">

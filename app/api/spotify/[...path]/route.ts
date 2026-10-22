@@ -6,6 +6,7 @@ export const dynamic = "force-dynamic";
 // Read-only proxy to the Spotify Web API. Only the endpoints the app needs are allowed.
 const ALLOWED = [
   /^me$/,
+  /^search$/,
   /^me\/playlists$/,
   /^me\/tracks$/,
   /^me\/player\/recently-played$/,

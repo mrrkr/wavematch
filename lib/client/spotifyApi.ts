@@ -71,6 +71,14 @@ export async function getRecentTracks(): Promise<Page<Track>> {
   return { items, next: null };
 }
 
+/** Spotify track search. Development Mode apps get at most 10 results per page. */
+export async function searchTracks(q: string, offset = 0, limit = 10): Promise<Page<Track>> {
+  const params = new URLSearchParams({ q, type: "track", limit: String(limit), offset: String(offset) });
+  const d = await get(`search?${params}`);
+  const items = (d.tracks?.items || []).map(toTrack).filter((t: Track | null): t is Track => !!t);
+  return { items, next: d.tracks?.next && offset + limit < 100 ? offset + limit : null };
+}
+
 export type NowPlaying = { track: Track | null; isPlaying: boolean };
 
 /** What the user's Spotify (phone, desktop, anywhere) is playing right now. */

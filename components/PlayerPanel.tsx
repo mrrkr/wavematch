@@ -3,7 +3,7 @@
 import { AlertIcon, AppleMusicLogo, NextIcon, PauseIcon, PlayIcon, PrevIcon, Spinner, VolumeIcon } from "./Icons";
 import { Art, fmt } from "./Library";
 import type { AppleSong, MatchState, Track } from "@/lib/client/types";
-import { embedUrl } from "@/lib/client/itunes";
+import { appleMusicUrl, embedUrl } from "@/lib/client/itunes";
 
 type Controls = {
   toggle: () => void;
@@ -82,6 +82,16 @@ export default function PlayerPanel({
                   <span className="h-1.5 w-1.5 rounded-full bg-apple" />
                   {song.via === "isrc" ? "Exact match by ISRC" : "Matched by title & artist"}
                 </span>
+              )}
+              {song && !resolving && (
+                <a
+                  href={appleMusicUrl(song.id)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="ml-2 mt-3 inline-flex items-center gap-1.5 rounded-full bg-apple px-3 py-1 text-[11px] font-semibold text-white hover:brightness-110"
+                >
+                  Open in Apple Music app ↗
+                </a>
               )}
             </>
           ) : (
