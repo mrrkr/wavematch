@@ -1,8 +1,10 @@
 import type { AppleSong, Track } from "./types";
 import { ensureIsrc } from "./spotifyApi";
+import { searchItunes } from "./itunes";
 
 // Spotify track → Apple Music catalog song.
-// 1) exact ISRC lookup, 2) "track + artist" search, both scored against
+// With MusicKit: 1) exact ISRC lookup, 2) "track + artist" search.
+// Without (free mode): "track + artist" via the iTunes Search API. Results are scored against
 // name / artist / duration so we don't play the wrong version.
 
 const cache = new Map<string, Promise<AppleSong | null>>();
@@ -65,7 +67,16 @@ function best(t: Track, songs: AppleSong[], threshold: number): AppleSong | null
   return top;
 }
 
+async function lookupFree(t: Track): Promise<AppleSong | null> {
+  const artist = normalize(t.artists[0] || "");
+  const hit = best(t, await searchItunes(`${normalize(t.name)} ${artist}`.trim()), 0.62);
+  if (hit) return hit;
+  // Retry with the raw title in case normalizing stripped something meaningful.
+  return best(t, await searchItunes(`${t.name} ${t.artists[0] || ""}`.trim()), 0.62);
+}
+
 async function lookup(music: any, track: Track): Promise<AppleSong | null> {
+  if (!music) return lookupFree(track);
   const sf = music.storefrontId || "us";
   const t = await ensureIsrc(track);
 

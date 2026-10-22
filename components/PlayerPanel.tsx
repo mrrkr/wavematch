@@ -3,6 +3,7 @@
 import { AlertIcon, AppleMusicLogo, NextIcon, PauseIcon, PlayIcon, PrevIcon, Spinner, VolumeIcon } from "./Icons";
 import { Art, fmt } from "./Library";
 import type { AppleSong, MatchState, Track } from "@/lib/client/types";
+import { embedUrl } from "@/lib/client/itunes";
 
 type Controls = {
   toggle: () => void;
@@ -26,6 +27,7 @@ export default function PlayerPanel({
   index,
   matches,
   controls,
+  embed = false,
 }: {
   track: Track | null;
   song: AppleSong | null;
@@ -39,6 +41,7 @@ export default function PlayerPanel({
   index: number;
   matches: Record<string, MatchState>;
   controls: Controls;
+  embed?: boolean;
 }) {
   const art = song?.artwork || track?.artwork || null;
   const pct = time.dur ? (time.cur / time.dur) * 100 : 0;
@@ -96,6 +99,40 @@ export default function PlayerPanel({
         </div>
       )}
 
+      {embed && (
+        <div className="px-6 pb-4">
+          {song && !resolving ? (
+            <>
+              <iframe
+                key={song.id}
+                src={embedUrl(song.id)}
+                title={`${song.name} on Apple Music`}
+                allow="autoplay *; encrypted-media *; fullscreen *; clipboard-write"
+                sandbox="allow-forms allow-popups allow-same-origin allow-scripts allow-storage-access-by-user-activation allow-top-navigation-by-user-activation"
+                className="h-[175px] w-full overflow-hidden rounded-2xl border-0"
+              />
+              <p className="mt-2 text-xs text-white/45">
+                Tap Play in the Apple Music player. Sign in there (top right) to hear full songs instead of previews.
+              </p>
+            </>
+          ) : (
+            <div className="flex h-[175px] items-center justify-center rounded-2xl border border-white/10 bg-white/[0.03] text-sm text-white/40">
+              {resolving ? "Finding on Apple Music…" : "Pick a song from Spotify"}
+            </div>
+          )}
+          <div className="mt-3 flex items-center justify-center gap-3">
+            <button className="icon-btn h-12 w-12" onClick={controls.prev} disabled={index <= 0} aria-label="Previous">
+              <PrevIcon className="h-6 w-6" />
+            </button>
+            <button className="icon-btn h-12 w-12" onClick={controls.next} disabled={index + 1 >= queue.length} aria-label="Next">
+              <NextIcon className="h-6 w-6" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {!embed && (
+      <>
       {/* Progress */}
       <div className="px-6">
         <input
@@ -151,6 +188,9 @@ export default function PlayerPanel({
           />
         </div>
       </div>
+
+      </>
+      )}
 
       {/* Queue */}
       <div className="flex min-h-0 flex-1 flex-col border-t border-white/5">

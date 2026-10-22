@@ -5,6 +5,7 @@ import gsap from "gsap";
 import { AlertIcon, AppleMusicLogo, CheckIcon, Spinner, SpotifyLogo } from "./Icons";
 import { verifySpotifyPremium } from "@/lib/client/premium";
 import { checkAppleAccess, getMusicKit } from "@/lib/client/musickit";
+import { embedUrl, searchItunes } from "@/lib/client/itunes";
 
 // Premium gates are off unless NEXT_PUBLIC_REQUIRE_PREMIUM=true is set in Vercel.
 const REQUIRE_PREMIUM = process.env.NEXT_PUBLIC_REQUIRE_PREMIUM === "true";
@@ -30,7 +31,7 @@ export default function Onboarding({
   onSignOut: () => void;
 }) {
   const [sp, setSp] = useState<{ phase: SpotifyPhase; user?: ConnectedUser; msg?: string }>({ phase: "loading" });
-  const [am, setAm] = useState<{ phase: ApplePhase; msg?: string; previewOnly?: boolean }>({ phase: "idle" });
+  const [am, setAm] = useState<{ phase: ApplePhase; msg?: string; previewOnly?: boolean; free?: boolean }>({ phase: "idle" });
   const musicRef = useRef<any>(null);
   const root = useRef<HTMLDivElement>(null);
   const autoTried = useRef(false);
@@ -68,6 +69,11 @@ export default function Onboarding({
   const verifyApple = useCallback(async (interactive: boolean) => {
     setAm({ phase: "working" });
     try {
+      const probe = await fetch("/api/apple/developer-token", { cache: "no-store" });
+      if (probe.status === 501) {
+        musicRef.current = null;
+        return setAm({ phase: "ok", free: true });
+      }
       const music = await getMusicKit();
       musicRef.current = music;
       if (!music.isAuthorized) {
@@ -93,7 +99,7 @@ export default function Onboarding({
 
   // 3) Both verified → open the player
   useEffect(() => {
-    if (sp.phase === "ok" && am.phase === "ok" && sp.user && musicRef.current) {
+    if (sp.phase === "ok" && am.phase === "ok" && sp.user && (musicRef.current || am.free)) {
       const t = setTimeout(() => {
         gsap.to(root.current, {
           opacity: 0,
@@ -106,7 +112,7 @@ export default function Onboarding({
       }, 650);
       return () => clearTimeout(t);
     }
-  }, [sp, am.phase, onReady]);
+  }, [sp, am.phase, am.free, onReady]);
 
   const spotifyDone = sp.phase === "ok";
 
@@ -193,9 +199,15 @@ export default function Onboarding({
             <>
               <Status
                 ok
-                text={am.previewOnly ? "Apple Music connected (no subscription found, 30-second previews only)" : "Apple Music connected"}
+                text={
+                  am.free
+                    ? "Free Apple Music player ready, no setup needed"
+                    : am.previewOnly
+                      ? "Apple Music connected (no subscription found, 30-second previews only)"
+                      : "Apple Music connected"
+                }
               />
-              <AppleTest music={musicRef.current} />
+              {am.free ? <AppleEmbedTest /> : <AppleTest music={musicRef.current} />}
             </>
           )}
           {am.phase === "no_sub" && (
@@ -237,6 +249,55 @@ export default function Onboarding({
         </button>
       )}
     </main>
+  );
+}
+
+/** Free mode: find a song with Apple's free search and load it in the Apple Music embed player. */
+function AppleEmbedTest() {
+  const [term, setTerm] = useState("Blinding Lights The Weeknd");
+  const [state, setState] = useState<{ busy?: boolean; id?: string; text?: string; error?: boolean }>({});
+
+  async function run() {
+    setState({ busy: true });
+    try {
+      const [song] = await searchItunes(term, 1);
+      if (!song) return setState({ text: "No song found on Apple Music for that search.", error: true });
+      setState({ id: song.id, text: `Found on Apple Music: ${song.name} by ${song.artist}` });
+    } catch (e: any) {
+      setState({ text: e?.message || "Apple search failed.", error: true });
+    }
+  }
+
+  return (
+    <div className="mt-5 rounded-2xl border border-white/10 bg-white/[0.03] p-4">
+      <div className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-white/45">Test Apple Music</div>
+      <div className="flex gap-2">
+        <input
+          value={term}
+          onChange={(e) => setTerm(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && run()}
+          className="min-w-0 flex-1 rounded-full border border-white/10 bg-black/30 px-4 py-2 text-sm outline-none focus:border-white/30"
+          aria-label="Song to test"
+        />
+        <button onClick={run} disabled={state.busy} className="btn bg-white px-4 py-2 text-black">
+          {state.busy ? <Spinner /> : "Find"}
+        </button>
+      </div>
+      {state.text && <p className={`mt-3 text-sm ${state.error ? "text-apple" : "text-white/75"}`}>{state.text}</p>}
+      {state.id && (
+        <>
+          <iframe
+            key={state.id}
+            src={embedUrl(state.id)}
+            title="Apple Music test player"
+            allow="autoplay *; encrypted-media *; fullscreen *; clipboard-write"
+            sandbox="allow-forms allow-popups allow-same-origin allow-scripts allow-storage-access-by-user-activation allow-top-navigation-by-user-activation"
+            className="mt-3 h-[175px] w-full overflow-hidden rounded-2xl border-0"
+          />
+          <p className="mt-2 text-xs text-white/45">Tap Play. Sign in inside the player to hear the full song.</p>
+        </>
+      )}
+    </div>
   );
 }
 

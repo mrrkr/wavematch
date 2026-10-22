@@ -12,7 +12,9 @@ import { PlaybackStates, isSubscriptionError } from "@/lib/client/musickit";
 
 const MAX_MISSING_STREAK = 8;
 
-export default function Dashboard({ music, user, onSignOut }: { music: any; user: ConnectedUser; onSignOut: () => void }) {
+// `music` is a MusicKit instance, or null in free mode (Apple embed player, no developer key).
+export default function Dashboard({ music, user, onSignOut }: { music: any | null; user: ConnectedUser; onSignOut: () => void }) {
+  const embed = !music;
   const [queue, setQueue] = useState<Track[]>([]);
   const [index, setIndex] = useState(-1);
   const [source, setSource] = useState("");
@@ -21,7 +23,7 @@ export default function Dashboard({ music, user, onSignOut }: { music: any; user
   const [resolving, setResolving] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [time, setTime] = useState({ cur: 0, dur: 0 });
-  const [volume, setVolumeState] = useState<number>(typeof music.volume === "number" ? music.volume : 1);
+  const [volume, setVolumeState] = useState<number>(typeof music?.volume === "number" ? music.volume : 1);
   const [locked, setLocked] = useState<string | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
 
@@ -106,6 +108,14 @@ export default function Dashboard({ music, user, onSignOut }: { music: any; user
       setMatch(track.id, "matched");
       setSong(found);
       bridge(track, found);
+      if (!music) {
+        // Free mode: the embed loads the song; the listener taps Play inside it.
+        switching.current = false;
+        setResolving(false);
+        setPlaying(false);
+        prefetch(i + 1);
+        return;
+      }
       try {
         await music.setQueue({ song: found.id, startPlaying: true });
         if (my === token.current) await music.play().catch(() => {});
@@ -130,6 +140,7 @@ export default function Dashboard({ music, user, onSignOut }: { music: any; user
 
   // MusicKit events → UI state, plus auto-advance to the next Spotify track.
   useEffect(() => {
+    if (!music) return;
     const onState = ({ state }: { state: number }) => {
       setPlaying(state === PlaybackStates.playing);
       const finished = state === PlaybackStates.ended || state === PlaybackStates.completed;
@@ -181,19 +192,19 @@ export default function Dashboard({ music, user, onSignOut }: { music: any; user
 
   const controls = {
     toggle: () => {
-      if (locked) return;
+      if (locked || !music) return;
       if (playing) music.pause();
       else if (song) music.play();
       else if (queueRef.current.length) playAt(Math.max(indexRef.current, 0));
     },
     next: () => playAt(indexRef.current + 1),
     prev: () => {
-      if (lastTime.current.cur > 3) music.seekToTime(0);
+      if (music && lastTime.current.cur > 3) music.seekToTime(0);
       else playAt(indexRef.current - 1);
     },
-    seek: (s: number) => music.seekToTime(s),
+    seek: (s: number) => music?.seekToTime(s),
     volume: (v: number) => {
-      music.volume = v;
+      if (music) music.volume = v;
       setVolumeState(v);
     },
     jump: (i: number) => playAt(i),
@@ -260,6 +271,7 @@ export default function Dashboard({ music, user, onSignOut }: { music: any; user
             index={index}
             matches={matches}
             controls={controls}
+            embed={embed}
           />
         </div>
       </div>
