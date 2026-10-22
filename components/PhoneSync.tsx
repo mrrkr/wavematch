@@ -10,7 +10,7 @@ const isIOS = () =>
   typeof navigator !== "undefined" &&
   (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1));
 
-export default function PhoneSync({ onClose }: { onClose: () => void }) {
+export default function PhoneSync({ query, onClose }: { query: string; onClose: () => void }) {
   const [key, setKey] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [step, setStep] = useState<"connect" | "install" | "installed">("connect");
@@ -19,18 +19,13 @@ export default function PhoneSync({ onClose }: { onClose: () => void }) {
 
   useEffect(() => {
     setIos(isIOS());
-    const url = new URL(window.location.href);
-    if (url.searchParams.get("error") === "phone_secret") {
-      setNeedsSecret(true);
-      url.searchParams.delete("error");
-      window.history.replaceState(null, "", url.pathname + url.search);
-    }
-    if (url.searchParams.get("phone") !== "ready") {
+    const q = new URLSearchParams(query);
+    window.history.replaceState(null, "", "/");
+    if (q.get("error") === "phone_secret") setNeedsSecret(true);
+    if (q.get("phone") !== "ready") {
       setLoading(false);
       return;
     }
-    url.searchParams.delete("phone");
-    window.history.replaceState(null, "", url.pathname + url.search);
     fetch("/api/phone/key", { cache: "no-store" })
       .then((r) => r.json())
       .then((d) => {
@@ -40,7 +35,7 @@ export default function PhoneSync({ onClose }: { onClose: () => void }) {
         }
       })
       .finally(() => setLoading(false));
-  }, []);
+  }, [query]);
 
   const fileUrl = key ? `/api/shortcut?k=${encodeURIComponent(key)}` : "";
 

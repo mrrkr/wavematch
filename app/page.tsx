@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Onboarding, { type ConnectedUser } from "@/components/Onboarding";
 import Dashboard from "@/components/Dashboard";
 import PhoneSync from "@/components/PhoneSync";
@@ -8,10 +8,12 @@ import PhoneSync from "@/components/PhoneSync";
 export default function Home() {
   const [session, setSession] = useState<{ music: any; user: ConnectedUser } | null>(null);
   const [phoneSync, setPhoneSync] = useState(false);
+  // Read during the first render: Onboarding's effect clears ?error= before ours would run.
+  const query = useRef(typeof window === "undefined" ? "" : window.location.search);
 
   // Back from the iPhone sync Spotify approval.
   useEffect(() => {
-    const q = new URLSearchParams(window.location.search);
+    const q = new URLSearchParams(query.current);
     if (q.get("phone") === "ready" || q.get("error") === "phone_secret") setPhoneSync(true);
   }, []);
 
@@ -30,7 +32,7 @@ export default function Home() {
       ) : (
         <Onboarding onReady={(music, user) => setSession({ music, user })} onSignOut={signOut} />
       )}
-      {phoneSync && <PhoneSync onClose={() => setPhoneSync(false)} />}
+      {phoneSync && <PhoneSync query={query.current} onClose={() => setPhoneSync(false)} />}
     </>
   );
 }
