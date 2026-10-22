@@ -112,7 +112,7 @@ export default function PlayerPanel({
                 className="h-[175px] w-full overflow-hidden rounded-2xl border-0"
               />
               <p className="mt-2 text-xs text-white/45">
-                Tap Play in the Apple Music player. Sign in there (top right) to hear full songs instead of previews.
+                Tap Play in the Apple Music player. Only hearing a preview? Click Sign In at its top right with your Apple Music Apple ID.
               </p>
             </>
           ) : (

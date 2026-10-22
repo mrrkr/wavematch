@@ -273,14 +273,14 @@ function AppleEmbedTest() {
 
   return (
     <div className="mt-5 rounded-2xl border border-white/10 bg-white/[0.03] p-4">
-      <div className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-white/45">Test Apple Music</div>
+      <div className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-white/45">Play a song on Apple Music</div>
       <div className="flex gap-2">
         <input
           value={term}
           onChange={(e) => setTerm(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && run()}
           className="min-w-0 flex-1 rounded-full border border-white/10 bg-black/30 px-4 py-2 text-sm outline-none focus:border-white/30"
-          aria-label="Song to test"
+          aria-label="Song to find on Apple Music"
         />
         <button onClick={run} disabled={state.busy} className="btn bg-white px-4 py-2 text-black">
           {state.busy ? <Spinner /> : "Find"}
@@ -297,7 +297,10 @@ function AppleEmbedTest() {
             sandbox="allow-forms allow-popups allow-same-origin allow-scripts allow-storage-access-by-user-activation allow-top-navigation-by-user-activation"
             className="mt-3 h-[175px] w-full overflow-hidden rounded-2xl border-0"
           />
-          <p className="mt-2 text-xs text-white/45">Tap Play. Sign in inside the player to hear the full song.</p>
+          <p className="mt-2 text-sm text-white/70">
+            Hearing only a short preview? Click <b className="text-white">Sign In</b> at the top right of the Apple player and sign in with
+            the Apple ID that has your Apple Music subscription. After that, songs play in full.
+          </p>
         </>
       )}
     </div>
