@@ -17,7 +17,17 @@ const FOLLOW_INTERVAL_MS = 3000;
 const FOLLOW_LABEL = "Live from your Spotify";
 
 // `music` is a MusicKit instance, or null in free mode (Apple embed player, no developer key).
-export default function Dashboard({ music, user, onSignOut }: { music: any | null; user: ConnectedUser; onSignOut: () => void }) {
+export default function Dashboard({
+  music,
+  user,
+  onSignOut,
+  onPhoneSync,
+}: {
+  music: any | null;
+  user: ConnectedUser;
+  onSignOut: () => void;
+  onPhoneSync: () => void;
+}) {
   const embed = !music;
   const [queue, setQueue] = useState<Track[]>([]);
   const [index, setIndex] = useState(-1);
@@ -302,6 +312,9 @@ export default function Dashboard({ music, user, onSignOut }: { music: any | nul
           >
             <span className={`h-2 w-2 rounded-full ${follow ? "animate-pulse bg-black" : "bg-white/40"}`} />
             {follow ? "Following Spotify" : "Follow Spotify"}
+          </button>
+          <button onClick={onPhoneSync} className="btn-ghost px-4 py-2 text-xs" title="Play Spotify songs in the Apple Music app on your iPhone">
+            iPhone sync
           </button>
           <div className="glass flex items-center gap-2 rounded-full py-1 pl-1 pr-3 text-sm">
             {user.image ? (

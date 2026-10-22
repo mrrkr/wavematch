@@ -6,6 +6,9 @@ import crypto from "crypto";
 export const SESSION_COOKIE = "wm_session";
 export const STATE_COOKIE = "wm_oauth_state";
 export const VERIFIER_COOKIE = "wm_pkce";
+// Set while connecting the iPhone shortcut, which gets its own Spotify grant (see app/api/phone).
+export const PURPOSE_COOKIE = "wm_for";
+export const PHONE_KEY_COOKIE = "wm_phone";
 const MAX_AGE = 60 * 60 * 24 * 180; // Spotify refresh token lifetime
 
 export type SpotifySession = {

@@ -69,7 +69,7 @@ export async function exchangeCode(code: string, verifier: string, requestOrigin
   };
 }
 
-async function refresh(session: SpotifySession): Promise<SpotifySession> {
+export async function refresh(session: SpotifySession): Promise<SpotifySession> {
   const t = await tokenRequest({ grant_type: "refresh_token", refresh_token: session.refreshToken });
   return {
     accessToken: t.access_token,

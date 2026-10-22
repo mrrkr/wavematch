@@ -1,7 +1,7 @@
 import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { SCOPES, env, redirectUri } from "@/lib/spotify";
-import { STATE_COOKIE, VERIFIER_COOKIE, cookieOptions } from "@/lib/session";
+import { PURPOSE_COOKIE, STATE_COOKIE, VERIFIER_COOKIE, cookieOptions } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
@@ -22,5 +22,8 @@ export async function GET(req: NextRequest) {
   const res = NextResponse.redirect(`https://accounts.spotify.com/authorize?${params}`);
   res.cookies.set(STATE_COOKIE, state, { ...cookieOptions, maxAge: 600 });
   res.cookies.set(VERIFIER_COOKIE, verifier, { ...cookieOptions, maxAge: 600 });
+  // ?for=phone: a separate grant for the iPhone shortcut, so it never fights the browser over refresh tokens.
+  if (req.nextUrl.searchParams.get("for") === "phone") res.cookies.set(PURPOSE_COOKIE, "phone", { ...cookieOptions, maxAge: 600 });
+  else res.cookies.delete(PURPOSE_COOKIE);
   return res;
 }

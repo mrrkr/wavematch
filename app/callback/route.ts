@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { appUrl, exchangeCode } from "@/lib/spotify";
-import { SESSION_COOKIE, STATE_COOKIE, VERIFIER_COOKIE, cookieOptions, seal } from "@/lib/session";
+import { PHONE_KEY_COOKIE, PURPOSE_COOKIE, SESSION_COOKIE, STATE_COOKIE, VERIFIER_COOKIE, cookieOptions, seal } from "@/lib/session";
+import { phoneKey } from "@/lib/phone";
 
 export const dynamic = "force-dynamic";
 
@@ -21,8 +22,15 @@ export async function GET(req: NextRequest) {
 
   try {
     const session = await exchangeCode(code, verifier, origin);
-    const res = back("");
-    res.cookies.set(SESSION_COOKIE, seal(session), cookieOptions);
+    const forPhone = req.cookies.get(PURPOSE_COOKIE)?.value === "phone";
+    const res = back(forPhone ? "?phone=ready" : "");
+    if (forPhone) {
+      // Picked up once by /api/phone/key, which hands it to the page to copy for the shortcut.
+      res.cookies.set(PHONE_KEY_COOKIE, phoneKey(session), { ...cookieOptions, maxAge: 600 });
+      res.cookies.delete(PURPOSE_COOKIE);
+    } else {
+      res.cookies.set(SESSION_COOKIE, seal(session), cookieOptions);
+    }
     res.cookies.delete(STATE_COOKIE);
     res.cookies.delete(VERIFIER_COOKIE);
     return res;

@@ -1,11 +1,18 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Onboarding, { type ConnectedUser } from "@/components/Onboarding";
 import Dashboard from "@/components/Dashboard";
+import PhoneSync from "@/components/PhoneSync";
 
 export default function Home() {
   const [session, setSession] = useState<{ music: any; user: ConnectedUser } | null>(null);
+  const [phoneSync, setPhoneSync] = useState(false);
+
+  // Back from the iPhone sync Spotify approval.
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("phone") === "ready") setPhoneSync(true);
+  }, []);
 
   async function signOut() {
     await fetch("/api/auth/logout", { method: "POST" });
@@ -15,9 +22,14 @@ export default function Home() {
     window.location.href = "/";
   }
 
-  return session ? (
-    <Dashboard music={session.music} user={session.user} onSignOut={signOut} />
-  ) : (
-    <Onboarding onReady={(music, user) => setSession({ music, user })} onSignOut={signOut} />
+  return (
+    <>
+      {session ? (
+        <Dashboard music={session.music} user={session.user} onSignOut={signOut} onPhoneSync={() => setPhoneSync(true)} />
+      ) : (
+        <Onboarding onReady={(music, user) => setSession({ music, user })} onSignOut={signOut} />
+      )}
+      {phoneSync && <PhoneSync onClose={() => setPhoneSync(false)} />}
+    </>
   );
 }

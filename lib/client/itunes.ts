@@ -11,9 +11,9 @@ export function storefront(): string {
   return "us";
 }
 
-export async function searchItunes(term: string, limit = 10): Promise<AppleSong[]> {
-  const params = new URLSearchParams({ term, entity: "song", limit: String(limit), country: storefront() });
-  const res = await fetch(`https://itunes.apple.com/search?${params}`);
+export async function searchItunes(term: string, limit = 10, country = storefront()): Promise<AppleSong[]> {
+  const params = new URLSearchParams({ term, entity: "song", limit: String(limit), country });
+  const res = await fetch(`https://itunes.apple.com/search?${params}`, { cache: "no-store" });
   if (!res.ok) throw new Error(`Apple search failed (${res.status})`);
   const data = await res.json();
   return (data.results || [])
