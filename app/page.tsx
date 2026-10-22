@@ -11,7 +11,8 @@ export default function Home() {
 
   // Back from the iPhone sync Spotify approval.
   useEffect(() => {
-    if (new URLSearchParams(window.location.search).get("phone") === "ready") setPhoneSync(true);
+    const q = new URLSearchParams(window.location.search);
+    if (q.get("phone") === "ready" || q.get("error") === "phone_secret") setPhoneSync(true);
   }, []);
 
   async function signOut() {

@@ -15,10 +15,16 @@ export default function PhoneSync({ onClose }: { onClose: () => void }) {
   const [loading, setLoading] = useState(true);
   const [step, setStep] = useState<"connect" | "install" | "installed">("connect");
   const [ios, setIos] = useState(true);
+  const [needsSecret, setNeedsSecret] = useState(false);
 
   useEffect(() => {
     setIos(isIOS());
     const url = new URL(window.location.href);
+    if (url.searchParams.get("error") === "phone_secret") {
+      setNeedsSecret(true);
+      url.searchParams.delete("error");
+      window.history.replaceState(null, "", url.pathname + url.search);
+    }
     if (url.searchParams.get("phone") !== "ready") {
       setLoading(false);
       return;
@@ -66,6 +72,12 @@ export default function PhoneSync({ onClose }: { onClose: () => void }) {
           </div>
         ) : step === "connect" ? (
           <>
+            {needsSecret && (
+              <p className="mb-4 rounded-2xl border border-apple/30 bg-apple/10 p-3 text-sm text-white/80">
+                iPhone sync needs <b>SPOTIFY_CLIENT_SECRET</b> in Vercel (Settings → Environment Variables), from your Spotify
+                app&apos;s dashboard. Add it, redeploy, then tap Set up iPhone sync again.
+              </p>
+            )}
             {!ios && (
               <p className="mb-4 rounded-2xl bg-white/5 p-3 text-sm text-white/70">
                 Open <b>{typeof window !== "undefined" ? window.location.host : "this site"}</b> in Safari on your iPhone and tap this
