@@ -15,7 +15,7 @@ async function signed(origin: string): Promise<Buffer> {
   if (hit) return hit;
   const res = await fetch(HUBSIGN, {
     method: "POST",
-    headers: { "Content-Type": "application/json", "User-Agent": "wavematch" },
+    headers: { "Content-Type": "application/json", "User-Agent": "cherri/1.5.0" },
     body: JSON.stringify({ shortcutName: NAME, shortcut: SHORTCUT_TEMPLATE.replaceAll("__WAVEMATCH_ORIGIN__", origin) }),
     cache: "no-store",
   });
