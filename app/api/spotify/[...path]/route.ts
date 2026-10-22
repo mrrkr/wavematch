@@ -9,6 +9,7 @@ const ALLOWED = [
   /^me\/playlists$/,
   /^me\/tracks$/,
   /^me\/player\/recently-played$/,
+  /^me\/player\/currently-playing$/,
   /^playlists\/[A-Za-z0-9]+$/,
   /^playlists\/[A-Za-z0-9]+\/items$/,
   /^tracks\/[A-Za-z0-9]+$/,
@@ -21,6 +22,8 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ path: strin
   }
   const res = await spotifyFetch(`${path}${req.nextUrl.search}`);
   if (!res) return NextResponse.json({ error: "not_connected" }, { status: 401 });
+  // 204 = nothing playing right now
+  if (res.status === 204) return NextResponse.json({});
   const body = await res.text();
   return new NextResponse(body || "{}", {
     status: res.status,

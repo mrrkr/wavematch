@@ -71,6 +71,14 @@ export async function getRecentTracks(): Promise<Page<Track>> {
   return { items, next: null };
 }
 
+export type NowPlaying = { track: Track | null; isPlaying: boolean };
+
+/** What the user's Spotify (phone, desktop, anywhere) is playing right now. */
+export async function getNowPlaying(): Promise<NowPlaying> {
+  const d = await get(`me/player/currently-playing`);
+  return { track: toTrack(d?.item), isPlaying: !!d?.is_playing };
+}
+
 /** Fills in a missing ISRC (some endpoints omit external_ids) from the single-track endpoint. */
 export async function ensureIsrc(t: Track): Promise<Track> {
   if (t.isrc) return t;

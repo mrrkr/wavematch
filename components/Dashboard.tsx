@@ -5,12 +5,16 @@ import gsap from "gsap";
 import Library from "./Library";
 import PlayerPanel from "./PlayerPanel";
 import Toasts, { type Toast } from "./Toasts";
+import { SpotifyLogo } from "./Icons";
 import type { ConnectedUser } from "./Onboarding";
 import type { AppleSong, MatchState, Track } from "@/lib/client/types";
 import { resolveOnApple } from "@/lib/client/match";
+import { SpotifyError, getNowPlaying } from "@/lib/client/spotifyApi";
 import { PlaybackStates, isSubscriptionError } from "@/lib/client/musickit";
 
 const MAX_MISSING_STREAK = 8;
+const FOLLOW_INTERVAL_MS = 3000;
+const FOLLOW_LABEL = "Live from your Spotify";
 
 // `music` is a MusicKit instance, or null in free mode (Apple embed player, no developer key).
 export default function Dashboard({ music, user, onSignOut }: { music: any | null; user: ConnectedUser; onSignOut: () => void }) {
@@ -34,6 +38,7 @@ export default function Dashboard({ music, user, onSignOut }: { music: any | nul
   const advancedFor = useRef(-1);
   const lastTime = useRef({ cur: 0, dur: 0 });
   const missingStreak = useRef(0);
+  const sourceRef = useRef("");
   const root = useRef<HTMLDivElement>(null);
 
   const toast = useCallback((text: string, tone: Toast["tone"] = "info") => {
@@ -66,7 +71,8 @@ export default function Dashboard({ music, user, onSignOut }: { music: any | nul
     async (i: number, auto = false): Promise<void> => {
       const q = queueRef.current;
       if (i < 0 || i >= q.length) {
-        if (auto) toast(`Reached the end of ${source || "the queue"}.`);
+        // In follow mode the next song comes from Spotify, so there's no "end" to announce.
+        if (auto && sourceRef.current !== FOLLOW_LABEL) toast(`Reached the end of ${source || "the queue"}.`);
         return;
       }
       const my = ++token.current;
@@ -178,16 +184,64 @@ export default function Dashboard({ music, user, onSignOut }: { music: any | nul
     };
   }, [music, playAt, toast]);
 
+  // Follow mode: whatever Spotify is playing (on your phone, desktop, anywhere, including
+  // Spotify's own radio and autoplay picks) is matched and played on Apple Music.
+  const [follow, setFollow] = useState(true);
+  const [spotifyNow, setSpotifyNow] = useState<{ name: string; artist: string; isPlaying: boolean } | null>(null);
+  const lastFollowed = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!follow) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const tick = async () => {
+      if (document.visibilityState === "visible") {
+        try {
+          const now = await getNowPlaying();
+          if (stopped) return;
+          setSpotifyNow(now.track ? { name: now.track.name, artist: now.track.artists[0] ?? "", isPlaying: now.isPlaying } : null);
+          if (now.track && now.track.id !== lastFollowed.current) {
+            lastFollowed.current = now.track.id;
+            const fromFollow = sourceRef.current === FOLLOW_LABEL;
+            const q = fromFollow ? [...queueRef.current.slice(-49), now.track] : [now.track];
+            queueRef.current = q;
+            setQueue(q);
+            setSource(FOLLOW_LABEL);
+            sourceRef.current = FOLLOW_LABEL;
+            playAt(q.length - 1);
+          }
+        } catch (e) {
+          if (e instanceof SpotifyError && (e.status === 401 || e.status === 403)) {
+            toast("Sign out and connect Spotify again so WaveMatch can see what's playing.", "error");
+            setFollow(false);
+            return;
+          }
+        }
+      }
+      if (!stopped) timer = setTimeout(tick, FOLLOW_INTERVAL_MS);
+    };
+    tick();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [follow, playAt, toast]);
+
   const startQueue = useCallback(
     (tracks: Track[], i: number, label: string) => {
       if (locked) return;
+      if (follow) {
+        setFollow(false);
+        toast("Stopped following Spotify. Turn it back on at the top.");
+      }
+      sourceRef.current = label;
       queueRef.current = tracks;
       setQueue(tracks);
       setSource(label);
       missingStreak.current = 0;
       playAt(i);
     },
-    [locked, playAt],
+    [locked, playAt, follow, toast],
   );
 
   const controls = {
@@ -238,6 +292,17 @@ export default function Dashboard({ music, user, onSignOut }: { music: any | nul
           <span className="text-lg font-semibold tracking-tight">WaveMatch</span>
         </div>
         <div className="flex items-center gap-3">
+          <button
+            onClick={() => {
+              lastFollowed.current = null;
+              setFollow((f) => !f);
+            }}
+            className={`btn px-4 py-2 text-xs ${follow ? "bg-spotify text-black" : "border border-white/10 bg-white/5 text-white/70 hover:bg-white/10"}`}
+            title="Play whatever your Spotify is playing on Apple Music"
+          >
+            <span className={`h-2 w-2 rounded-full ${follow ? "animate-pulse bg-black" : "bg-white/40"}`} />
+            {follow ? "Following Spotify" : "Follow Spotify"}
+          </button>
           <div className="glass flex items-center gap-2 rounded-full py-1 pl-1 pr-3 text-sm">
             {user.image ? (
               // eslint-disable-next-line @next/next/no-img-element
@@ -252,6 +317,20 @@ export default function Dashboard({ music, user, onSignOut }: { music: any | nul
           </button>
         </div>
       </header>
+
+      {follow && (
+        <div className="glass mb-4 flex items-center gap-3 rounded-2xl px-4 py-3 text-sm">
+          <SpotifyLogo className="h-5 w-5 shrink-0 text-spotify" />
+          {spotifyNow ? (
+            <span className="min-w-0 truncate text-white/80">
+              {spotifyNow.isPlaying ? "Spotify is playing" : "Spotify is paused on"} <b className="text-white">{spotifyNow.name}</b> by {spotifyNow.artist}
+              <span className="text-white/45"> · it plays here on Apple Music. Turn Spotify's volume down so you only hear Apple Music.</span>
+            </span>
+          ) : (
+            <span className="text-white/60">Play anything in Spotify on your phone or computer, and WaveMatch will play it here on Apple Music.</span>
+          )}
+        </div>
+      )}
 
       <div className="grid min-h-0 flex-1 gap-4 lg:grid-cols-2">
         <div data-panel className="order-2 min-h-[60vh] lg:order-1 lg:min-h-0">

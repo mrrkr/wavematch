@@ -14,6 +14,8 @@ export const SCOPES = [
   "playlist-read-collaborative",
   "user-read-recently-played",
   "user-library-read",
+  "user-read-currently-playing",
+  "user-read-playback-state",
 ].join(" ");
 
 export function env(name: string): string {
