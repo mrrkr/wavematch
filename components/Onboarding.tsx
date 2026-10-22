@@ -260,7 +260,10 @@ function AppleEmbedTest() {
   async function run() {
     setState({ busy: true });
     try {
-      const [song] = await searchItunes(term, 1);
+      const results = await searchItunes(term, 10);
+      // Prefer the original over remixes/live versions unless the search asks for one.
+      const variant = /remix|live|acoustic|version|edit/i;
+      const song = (variant.test(term) ? null : results.find((r) => !variant.test(r.name))) ?? results[0];
       if (!song) return setState({ text: "No song found on Apple Music for that search.", error: true });
       setState({ id: song.id, text: `Found on Apple Music: ${song.name} by ${song.artist}` });
     } catch (e: any) {
