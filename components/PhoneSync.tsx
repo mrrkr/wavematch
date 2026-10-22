@@ -4,7 +4,8 @@ import { useEffect, useState } from "react";
 import { CheckIcon, Spinner } from "./Icons";
 
 // "Set up iPhone sync": gives the WaveMatch Sync shortcut its own Spotify grant, then opens a
-// one-tap install of a shortcut that already carries that (encrypted) key.
+// download of a signed shortcut that already carries that (encrypted) key. (Shortcuts' own
+// import-shortcut link only accepts iCloud links, so the file goes through Safari's downloads.)
 
 const isIOS = () =>
   typeof navigator !== "undefined" &&
@@ -13,7 +14,7 @@ const isIOS = () =>
 export default function PhoneSync({ query, onClose }: { query: string; onClose: () => void }) {
   const [key, setKey] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [step, setStep] = useState<"connect" | "install" | "installed">("connect");
+  const [step, setStep] = useState<"connect" | "install">("connect");
   const [ios, setIos] = useState(true);
   const [needsSecret, setNeedsSecret] = useState(false);
 
@@ -23,6 +24,15 @@ export default function PhoneSync({ query, onClose }: { query: string; onClose: 
     window.history.replaceState(null, "", "/");
     if (q.get("error") === "phone_secret") setNeedsSecret(true);
     if (q.get("phone") !== "ready") {
+      // Still have this tab's key from a recent setup? Go straight to the download.
+      let saved: string | null = null;
+      try {
+        saved = sessionStorage.getItem("wm_phone_key");
+      } catch {}
+      if (saved) {
+        setKey(saved);
+        setStep("install");
+      }
       setLoading(false);
       return;
     }
@@ -31,20 +41,16 @@ export default function PhoneSync({ query, onClose }: { query: string; onClose: 
       .then((d) => {
         if (d.key) {
           setKey(d.key);
+          try {
+            sessionStorage.setItem("wm_phone_key", d.key);
+          } catch {}
           setStep("install");
         }
       })
       .finally(() => setLoading(false));
   }, [query]);
 
-  const fileUrl = key ? `/api/shortcut?k=${encodeURIComponent(key)}` : "";
-
-  function install() {
-    if (!key) return;
-    setStep("installed");
-    const file = `${window.location.origin}${fileUrl}`;
-    window.location.href = `shortcuts://import-shortcut?url=${encodeURIComponent(file)}&name=${encodeURIComponent("WaveMatch Sync")}`;
-  }
+  const fileUrl = key ? `/s/${encodeURIComponent(key)}/WaveMatch-Sync.shortcut` : "";
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 backdrop-blur-sm sm:items-center sm:p-4" onClick={onClose}>
@@ -81,7 +87,7 @@ export default function PhoneSync({ query, onClose }: { query: string; onClose: 
             )}
             <ol className="mb-5 space-y-2 text-sm text-white/70">
               <li>1. Approve Spotify once more. This gives the shortcut its own sign-in.</li>
-              <li>2. Tap Install. Shortcuts opens and adds WaveMatch Sync.</li>
+              <li>2. Download the shortcut and add it in Shortcuts.</li>
               <li>3. Run WaveMatch Sync. Whatever plays on Spotify starts in Apple Music.</li>
             </ol>
             <a href="/api/auth/spotify/login?for=phone" className="btn w-full justify-center bg-spotify py-3 text-sm text-black">
@@ -95,25 +101,21 @@ export default function PhoneSync({ query, onClose }: { query: string; onClose: 
                 <CheckIcon className="mt-0.5 h-4 w-4 shrink-0 text-spotify" /> Spotify connected for this iPhone.
               </li>
               <li>
-                <b className="text-white">1.</b> Tap Install, then <b>Add Shortcut</b>. It&apos;s already linked to your Spotify.
+                <b className="text-white">1.</b> Tap <b>Download shortcut</b>, then <b>Download</b> when Safari asks.
               </li>
               <li>
-                <b className="text-white">2.</b> Run WaveMatch Sync (or say &ldquo;Hey Siri, WaveMatch Sync&rdquo;) and allow what it asks.
+                <b className="text-white">2.</b> Tap the download arrow in Safari&apos;s address bar, then <b>WaveMatch-Sync</b>. Shortcuts
+                opens: tap <b>Add Shortcut</b>. It&apos;s already linked to your Spotify.
+              </li>
+              <li>
+                <b className="text-white">3.</b> Run WaveMatch Sync (or say &ldquo;Hey Siri, WaveMatch Sync&rdquo;) and allow what it asks.
                 Whatever plays on Spotify starts in Apple Music.
               </li>
             </ol>
-            <button onClick={install} className="btn w-full justify-center bg-apple py-3 text-sm text-white">
-              {step === "installed" ? "Install again" : "Install WaveMatch Sync"}
-            </button>
-            {step === "installed" && (
-              <p className="mt-3 text-center text-xs text-white/50">
-                Shortcuts didn&apos;t open?{" "}
-                <a href={fileUrl} className="underline">
-                  Download the shortcut file
-                </a>{" "}
-                and open it.
-              </p>
-            )}
+            <a href={fileUrl} download="WaveMatch-Sync.shortcut" className="btn w-full justify-center bg-apple py-3 text-sm text-white">
+              Download shortcut
+            </a>
+            <p className="mt-3 text-center text-xs text-white/50">Do this in Safari, not the home-screen app.</p>
           </>
         )}
 
