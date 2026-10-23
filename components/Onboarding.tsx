@@ -267,8 +267,9 @@ function explainSpotifyError(status: number, message: string): string {
   if (/premium subscription required for the owner/i.test(message)) {
     return "The Spotify account that owns this app (in the Spotify Developer Dashboard) doesn't have Premium. Spotify blocks every login until the app owner has Premium. After upgrading it can take a few hours to start working.";
   }
-  if (status === 403) {
+  if (status === 403 && (!message || /not registered|developer dashboard|user management/i.test(message))) {
     return "This Spotify account isn't on the app's allowed list. Add its name and email under User Management in the Spotify Developer Dashboard, then try again.";
   }
+  if (status === 403) return `Spotify refused this sign-in. Spotify's words: "${message}"`;
   return message || `Spotify returned an error (${status}).`;
 }
