@@ -4,9 +4,8 @@ import { useEffect, useRef } from "react";
 
 // The sign-in background: a halftone field in the logo's green and pink. The screen is cut into a 34-cell lattice across;
 // a slowly drifting, domain-warped fbm is sampled once at each cell's centre and sets the dot
-// radius for that whole cell. The pointer (or a touch) raises a smoothed intensity so the dots
-// swell under it and settle when it leaves. Reduced motion draws one still frame. Without WebGL
-// the fallback (children) shows instead.
+// radius for that whole cell. It ignores the mouse and simply drifts on its own. Reduced motion
+// draws one still frame. Without WebGL the fallback (children) shows instead.
 
 const VERT = `
 attribute vec2 position;
@@ -52,8 +51,6 @@ vec2 warp(vec2 p, float t) {
 const FRAG = `${PREAMBLE}
 uniform vec2 uRes;
 uniform float uTime;
-uniform vec2 uPointer;
-uniform float uIntensity;
 
 // The app logo's colors: Spotify green and Apple Music pink dots on black.
 const vec3 GROUND = vec3(0.0);                          // #000000
@@ -72,17 +69,12 @@ void main() {
   // Which color each cell takes: a broad, slow field, so green and pink form large regions.
   float hue = step(0.5, fbm(centre / uRes.y * 0.7 + vec2(3.1 + uTime * 0.03, 7.4)));
 
-  // Stronger under the pointer.
-  float d = distance(centre, uPointer * uRes);
-  float sigma = uRes.y * 0.2;
-  float near = exp(-d * d / (2.0 * sigma * sigma)) * uIntensity;
-
-  float v = clamp(smoothstep(0.32, 0.82, field) + near * 0.45, 0.0, 1.0);
+  float v = smoothstep(0.32, 0.82, field);
   float radius = v * 0.46 * cell;
   float edge = 1.0 - smoothstep(radius - 0.75, radius + 0.75, length(frag - centre));
 
   vec3 ink = mix(GREEN, PINK, hue);
-  vec3 col = mix(GROUND, ink, edge * (0.55 + 0.35 * near));
+  vec3 col = mix(GROUND, ink, edge * 0.6);
   gl_FragColor = vec4(col, 1.0);
 }
 `;
@@ -126,8 +118,6 @@ export default function Halftone({ className = "", children }: { className?: str
     gl.vertexAttribPointer(pos, 2, gl.FLOAT, false, 0, 0);
     const uRes = gl.getUniformLocation(prog, "uRes");
     const uTime = gl.getUniformLocation(prog, "uTime");
-    const uPointer = gl.getUniformLocation(prog, "uPointer");
-    const uIntensity = gl.getUniformLocation(prog, "uIntensity");
 
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const size = () => {
@@ -138,27 +128,9 @@ export default function Halftone({ className = "", children }: { className?: str
     };
     size();
 
-    // Pointer: where it is (0..1, GL's y up) and a smoothed intensity that rises while it moves.
-    const pointer = { x: 0.5, y: 0.5, want: 0, now: 0 };
-    let idle: ReturnType<typeof setTimeout> | undefined;
-    const move = (x: number, y: number) => {
-      pointer.x = x / window.innerWidth;
-      pointer.y = 1 - y / window.innerHeight;
-      pointer.want = 1;
-      clearTimeout(idle);
-      idle = setTimeout(() => (pointer.want = 0), 1200);
-    };
-    const onMouse = (e: PointerEvent) => move(e.clientX, e.clientY);
-    const onLeave = () => (pointer.want = 0);
-    window.addEventListener("pointermove", onMouse, { passive: true });
-    window.addEventListener("pointerdown", onMouse, { passive: true });
-    document.documentElement.addEventListener("pointerleave", onLeave);
-
     const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const draw = (t: number) => {
       gl.uniform1f(uTime, t);
-      gl.uniform2f(uPointer, pointer.x, pointer.y);
-      gl.uniform1f(uIntensity, pointer.now);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     };
 
@@ -171,7 +143,6 @@ export default function Halftone({ className = "", children }: { className?: str
       last = now;
       if (document.hidden) return;
       clock += dt;
-      pointer.now += (pointer.want - pointer.now) * (1 - Math.exp(-dt * (pointer.want ? 6 : 1.5)));
       draw(clock);
     };
     const resize = new ResizeObserver(() => {
@@ -184,11 +155,7 @@ export default function Halftone({ className = "", children }: { className?: str
 
     return () => {
       cancelAnimationFrame(raf);
-      clearTimeout(idle);
       resize.disconnect();
-      window.removeEventListener("pointermove", onMouse);
-      window.removeEventListener("pointerdown", onMouse);
-      document.documentElement.removeEventListener("pointerleave", onLeave);
       gl.getExtension("WEBGL_lose_context")?.loseContext();
     };
   }, []);
