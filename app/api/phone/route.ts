@@ -2,8 +2,8 @@ import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { API, limitedFor, noteLimit, refresh } from "@/lib/spotify";
 import { readPhoneKey } from "@/lib/phone";
-import { getJSON, setJSON, takeJSON } from "@/lib/store";
-import { controlKey, type Control, commandKey, countryOf, phoneSong, presenceKey, trackFromSpotify, type Command, type Presence } from "@/lib/phoneSong";
+import { getManyJSON, setJSON, takeJSON } from "@/lib/store";
+import { bumpKey, controlKey, type Control, commandKey, countryOf, phoneSong, presenceKey, trackFromSpotify, type Command, type Presence } from "@/lib/phoneSong";
 
 export const dynamic = "force-dynamic";
 
@@ -13,9 +13,22 @@ export const dynamic = "force-dynamic";
 // message) tells the shortcut to quit.
 const stop = (message: string) => NextResponse.json({ stop: "yes", message });
 
-// Per phone key, while this server instance stays warm: access token, Spotify user id, and
-// when we last told the website this iPhone is connected.
-type Entry = { token?: string; expiresAt?: number; user?: string; userTriedAt?: number; seenAt?: number; seenSong?: string; title?: string; artist?: string; playing?: boolean };
+// Per phone key, while this server instance stays warm: access token, Spotify user id, Spotify's
+// last answer, and when we last told the website this iPhone is connected.
+type Snap = { at: number; ok: boolean; data: any; nextAt: number };
+type Entry = {
+  token?: string;
+  expiresAt?: number;
+  user?: string;
+  userTriedAt?: number;
+  seenAt?: number;
+  seenSong?: string;
+  title?: string;
+  artist?: string;
+  playing?: boolean;
+  /** Spotify's last answer, reused until nextAt. */
+  snap?: Snap;
+};
 const cache = new Map<string, Entry>();
 
 async function accessToken(id: string, refreshToken: string, force = false): Promise<string> {
@@ -45,40 +58,60 @@ async function poll(req: NextRequest) {
     fetch(`${API}/${path}`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
   const call = async (path: string) => {
     const res = await spotify(await accessToken(id, refreshToken), path);
-    return res.status === 401 ? spotify(await accessToken(id, refreshToken, true), path) : res;
+    const out = res.status === 401 ? await spotify(await accessToken(id, refreshToken, true), path) : res;
+    noteLimit(out);
+    return out;
   };
 
   const last = req.headers.get("x-wavematch-last") || "";
   // Spotify asked us to wait: keep the current song and don't ask again yet.
   if (limitedFor()) return NextResponse.json({ song: last });
 
-  let res: Response;
-  try {
-    res = await call("me/player/currently-playing");
-    noteLimit(res);
-  } catch (e) {
-    // Only a revoked sign-in stops the shortcut; a busy Spotify just keeps the current song.
-    if (!/invalid_grant|invalid_client/.test(String((e as Error)?.message))) return NextResponse.json({ song: last });
-    return stop("Spotify signed this shortcut out. Open WaveMatch on your iPhone, tap the phone button and install it again.");
-  }
-  if (res.status === 429) return NextResponse.json({ song: last });
-  if (res.status === 403) {
-    return stop("Spotify blocked this account. It must be on the app's User Management list, and the app owner needs Premium.");
-  }
-
-  const data = res.status === 200 ? await res.json().catch(() => null) : null;
-  const track = data?.is_playing ? trackFromSpotify(data.item) : null;
   const c = cache.get(id) ?? {};
-  if (!c.user && Date.now() - (c.userTriedAt ?? 0) > 60_000) {
-    c.userTriedAt = Date.now();
-    const me = await call("me").then((r) => (noteLimit(r), r.ok ? r.json() : null)).catch(() => null);
-    c.user = me?.id;
-    cache.set(id, c);
+  cache.set(id, c);
+  try {
+    // Who this is: asked once per server instance (retried at most once a minute).
+    if (!c.user && Date.now() - (c.userTriedAt ?? 0) > 60_000) {
+      c.userTriedAt = Date.now();
+      const me = await call("me");
+      if (me.ok) c.user = (await me.json().catch(() => null))?.id;
+    }
+  } catch (e) {
+    if (revoked(e)) return stop(SIGNED_OUT);
   }
   const user = c.user;
 
+  // A song picked on the website, and when the website last changed Spotify's playback (one request).
+  const [cmd, bump] = user
+    ? ((await getManyJSON([commandKey(user), bumpKey(user)]).catch(() => [null, null])) as [Command | null, number | null])
+    : [null, null];
+  const changedAt = Math.max(cmd?.at ?? 0, Number(bump) || 0);
+
+  // Spotify allows each developer account a limited number of requests a day, so the shortcut's
+  // check-ins (every few seconds) don't each ask Spotify. Spotify is asked when the song should
+  // have ended, when the website just changed something, or every half minute for changes made
+  // in Spotify itself.
+  let snap = c.snap;
+  if (!snap || Date.now() >= snap.nextAt || (changedAt && snap.at < changedAt + 3000)) {
+    let res: Response;
+    try {
+      res = await call("me/player/currently-playing");
+    } catch (e) {
+      // Only a revoked sign-in stops the shortcut; a busy Spotify just keeps the current song.
+      return revoked(e) ? stop(SIGNED_OUT) : NextResponse.json({ song: last });
+    }
+    if (res.status === 429) return NextResponse.json({ song: last });
+    if (res.status === 403) {
+      return stop("Spotify blocked this account. It must be on the app's User Management list, and the app owner needs Premium.");
+    }
+    const data = res.status === 200 ? await res.json().catch(() => null) : null;
+    snap = { at: Date.now(), ok: res.status === 200 || res.status === 204, data, nextAt: nextCheck(data) };
+    c.snap = snap;
+  }
+  const data = snap.data;
+  const track = data?.is_playing ? trackFromSpotify(data.item) : null;
+
   // A song picked on the website wins until Spotify moves to another track.
-  const cmd = user ? await getJSON<Command>(commandKey(user)).catch(() => null) : null;
   const picked = cmd && cmd.spotifyId === (track?.id ?? null) ? cmd : null;
 
   let out: Record<string, string> = { song: "" };
@@ -90,7 +123,7 @@ async function poll(req: NextRequest) {
   }
 
   // Spotify was paused or resumed (on any device): do the same in Apple Music.
-  if (res.status === 200 || res.status === 204) {
+  if (snap.ok) {
     const isPlaying = !!data?.is_playing;
     // (A new song starts by itself, so "play" is only for resuming the same one.)
     if (c.playing !== undefined && c.playing !== isPlaying && !picked && (!isPlaying || out.song === last)) out.ctl = isPlaying ? "play" : "pause";
@@ -107,7 +140,21 @@ async function poll(req: NextRequest) {
     Object.assign(c, { seenAt: Date.now(), seenSong: out.song });
     await setJSON(presenceKey(user), presence, 60).catch(() => {});
   }
-  cache.set(id, c);
 
   return NextResponse.json(out);
+}
+
+const SIGNED_OUT = "Spotify signed this shortcut out. Open WaveMatch on your iPhone, tap the phone button and install it again.";
+const revoked = (e: unknown) => /invalid_grant|invalid_client/.test(String((e as Error)?.message));
+
+const PLAYING_CHECK_MS = 30_000;
+const IDLE_CHECK_MS = 60_000;
+
+/** When to ask Spotify again: just after this song ends, and at least every half minute. */
+function nextCheck(data: any): number {
+  const now = Date.now();
+  const duration = data?.item?.duration_ms;
+  if (!data?.is_playing || !duration) return now + IDLE_CHECK_MS;
+  const left = duration - (data.progress_ms ?? 0);
+  return now + Math.max(1500, Math.min(PLAYING_CHECK_MS, left + 1000));
 }

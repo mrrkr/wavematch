@@ -30,11 +30,14 @@ import {
 } from "@/lib/client/spotifyApi";
 
 // Spotify plays (on the listener's computer, any device really) and its algorithm picks what's
-// next. This screen and the iPhone follow it: every open WaveMatch (computer, iPhone) reads
-// Spotify's state every few seconds, so a change made anywhere shows up everywhere.
-// Spotify rate-limits the whole app, so look less often when nothing is playing.
-const POLL_MS = 4000;
-const IDLE_POLL_MS = 10000;
+// next. This screen and the iPhone follow it, so a change made anywhere shows up everywhere.
+// Spotify allows each developer account a limited number of requests a day, so WaveMatch only
+// asks when a song should have ended, after a button press, when you come back to the page, and
+// otherwise every 20s (45s while paused) to catch changes made in Spotify itself.
+const POLL_MS = 20_000;
+const IDLE_POLL_MS = 45_000;
+// Coming back to the page asks again only if the last look is older than this.
+const WAKE_MS = 8_000;
 const PHONE_MS = 8000;
 
 type TabId = "home" | "library" | "search";
@@ -127,9 +130,11 @@ export default function Dashboard({ user, onSignOut, onPhoneSync }: { user: Conn
   const signedOutWarned = useRef(false);
   // Spotify said "too many requests": stay quiet until it says we may ask again.
   const quietUntil = useRef(0);
+  const lastLook = useRef(0);
   const refresh = useCallback(async () => {
     if (busy.current || Date.now() < quietUntil.current) return;
     busy.current = true;
+    lastLook.current = Date.now();
     const started = epoch.current;
     try {
       const next = await getPlayback();
@@ -171,12 +176,12 @@ export default function Dashboard({ user, onSignOut, onPhoneSync }: { user: Conn
     let timer: ReturnType<typeof setTimeout>;
     const loop = async () => {
       if (document.visibilityState === "visible") await refresh();
-      if (!stopped) timer = setTimeout(loop, pbRef.current?.isPlaying ? POLL_MS : IDLE_POLL_MS);
+      if (!stopped) timer = setTimeout(loop, pbRef.current && !pbRef.current.isPlaying ? IDLE_POLL_MS : POLL_MS);
     };
     loop();
     // Coming back to the app (or the tab) catches up at once, no refresh needed.
     const wake = () => {
-      if (document.visibilityState !== "visible") return;
+      if (document.visibilityState !== "visible" || Date.now() - lastLook.current < WAKE_MS) return;
       refresh();
       setQueueNonce((n) => n + 1);
     };
@@ -196,8 +201,8 @@ export default function Dashboard({ user, onSignOut, onPhoneSync }: { user: Conn
   useEffect(() => {
     if (!pb?.isPlaying || !pb.track?.durationMs) return;
     const left = pb.track.durationMs - positionOf(pb);
-    if (left > POLL_MS * 3 || left < -POLL_MS) return;
-    const t = setTimeout(refresh, Math.max(300, left + 500));
+    if (left < -POLL_MS) return;
+    const t = setTimeout(refresh, Math.min(30 * 60_000, Math.max(300, left + 500)));
     return () => clearTimeout(t);
   }, [pb, refresh]);
 

@@ -32,6 +32,18 @@ export async function getJSON<T>(key: string): Promise<T | null> {
   }
 }
 
+/** Reads several values in one request. */
+export async function getManyJSON(keys: string[]): Promise<unknown[]> {
+  const vs: (string | null)[] = (await command(["MGET", ...keys])) ?? [];
+  return keys.map((_, i) => {
+    try {
+      return vs[i] ? JSON.parse(vs[i]!) : null;
+    } catch {
+      return null;
+    }
+  });
+}
+
 export async function setJSON(key: string, value: unknown, ttlSeconds: number): Promise<void> {
   await command(["SET", key, JSON.stringify(value), "EX", ttlSeconds]);
 }

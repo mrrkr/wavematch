@@ -1,5 +1,7 @@
 import { cookies } from "next/headers";
 import { SESSION_COOKIE, cookieOptions, seal, unseal, type SessionUser, type SpotifySession } from "./session";
+import { setJSON } from "./store";
+import { bumpKey } from "./phoneSong";
 
 const ACCOUNTS = "https://accounts.spotify.com";
 export const API = "https://api.spotify.com/v1";
@@ -147,6 +149,11 @@ export async function spotifyFetch(path: string, init: RequestInit = {}): Promis
     res = await call(session.accessToken);
   }
   noteLimit(res);
+  // Playback changed from the website: tell the iPhone to look at Spotify again now
+  // (otherwise it only checks when a song ends, or every half minute).
+  if (res.ok && (init.method ?? "GET") !== "GET" && /^\/?me\/player/.test(path) && session.user?.id) {
+    await setJSON(bumpKey(session.user.id), Date.now(), 600).catch(() => {});
+  }
   return res;
 }
 

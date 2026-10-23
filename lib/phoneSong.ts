@@ -48,6 +48,8 @@ export const countryOf = (headers: Headers) => (headers.get("x-vercel-ip-country
 export const presenceKey = (user: string) => `wm:phone:${user}`;
 export const commandKey = (user: string) => `wm:cmd:${user}`;
 // Play/Pause pressed on the website, picked up once by the shortcut.
+/** When the website last changed what Spotify plays (next, play, pause…), so the iPhone looks again. */
+export const bumpKey = (user: string) => `wm:bump:${user}`;
 export const controlKey = (user: string) => `wm:ctl:${user}`;
 export type Control = { action: "pause" | "play"; at: number };
 
