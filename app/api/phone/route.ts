@@ -12,6 +12,7 @@ export const dynamic = "force-dynamic";
 // already matched to Apple Music:
 //   song   "<spotify id>:<apple id>" (changes when the track changes; "" when nothing is playing)
 //   query  "<title> <artist>" as Apple names it, for the shortcut's Search iTunes Store step
+//   apple_title / url  Apple's title (to check what's playing) and the song's Apple Music link
 //   stop   "yes" (with message) when the shortcut should quit
 const stop = (message: string) => NextResponse.json({ stop: "yes", message });
 
@@ -81,6 +82,11 @@ export async function GET(req: NextRequest) {
   out.song = `${track.id}:${hit?.id ?? "search"}`;
   out.query = hit ? `${hit.name} ${hit.artist}` : `${track.name} ${track.artists[0] || ""}`.trim();
   console.log(`phone: new track, ${hit ? "matched on Apple Music" : "no Apple match, searching by name"}`);
+  out.apple_title = hit ? hit.name : track.name;
+  // Fallback for the shortcut: opens the song (or a search for it) in the Apple Music app.
+  out.url = hit
+    ? `https://music.apple.com/${country}/song/${hit.id}`
+    : `https://music.apple.com/${country}/search?term=${encodeURIComponent(out.query)}`;
   out.title = track.name;
   out.artist = track.artists.join(", ");
   return NextResponse.json(out);

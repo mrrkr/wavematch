@@ -53,15 +53,43 @@ repeat i for 5000 {
         if @s contains ":" {
             @last = @s
             const query = getValue(data, "query")
+            const title = getValue(data, "title")
+            const artist = getValue(data, "artist")
+            const appleTitle = getValue(data, "apple_title")
+            @want = "{appleTitle}"
+            const link = getValue(data, "url")
             const found = rawAction("is.workflow.actions.searchitunes", {
                 "WFSearchTerm": "{query}",
                 "WFItemLimit": 1
             })
-            const title = getValue(data, "title")
-            const artist = getValue(data, "artist")
             if found {
+                // Way 1: play the Apple Music result directly.
                 playMusic(found)
-                showNotification("{artist}", "Now playing: {title}")
+                wait(2)
+                const now1 = getCurrentSong()
+                const name1 = getMusicDetail(now1, "Title")
+                @n1 = "{name1}"
+                if @n1 contains @want {
+                    showNotification("{artist}", "Now playing: {title}")
+                } else {
+                    // Way 2: add it to the "WaveMatch" playlist and play it from your library.
+                    addToPlaylist("WaveMatch", found)
+                    @plName = "WaveMatch"
+                    const songs = getPlaylistSongs(@plName)
+                    const newest = getLastItem(songs)
+                    playMusic(newest)
+                    wait(2)
+                    const now2 = getCurrentSong()
+                    const name2 = getMusicDetail(now2, "Title")
+                    @n2 = "{name2}"
+                    if @n2 contains @want {
+                        showNotification("{artist} (from your WaveMatch playlist)", "Now playing: {title}")
+                    } else {
+                        // Way 3: open the song in Apple Music; one tap on Play.
+                        openURL("{link}")
+                        showNotification("Apple Music is open on {title}. Tap Play.", "Tap Play")
+                    }
+                }
             } else {
                 showNotification("Apple Music didn't find {title} by {artist}. Play another song in Spotify.", "Not found")
             }
