@@ -51,6 +51,50 @@ export default function PhoneSync({ query, onClose }: { query: string; onClose: 
   }, [query]);
 
   const fileUrl = key ? `/s/${encodeURIComponent(key)}/WaveMatch-Sync.shortcut` : "";
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState(false);
+  const [err, setErr] = useState("");
+  // A Home Screen app can't download files (it shows a blank page), so hand the download to Safari.
+  const [standalone, setStandalone] = useState(false);
+  useEffect(() => {
+    setStandalone(
+      (navigator as Navigator & { standalone?: boolean }).standalone === true ||
+        !!window.matchMedia?.("(display-mode: standalone)").matches,
+    );
+  }, []);
+
+  // Fetch the signed file here (signing takes a few seconds) and save it without leaving the page,
+  // so there's never a blank screen to get stuck on.
+  async function download() {
+    if (!fileUrl || busy) return;
+    if (standalone) {
+      window.location.href = `x-safari-${window.location.origin}${fileUrl}`;
+      return;
+    }
+    setBusy(true);
+    setErr("");
+    try {
+      const res = await fetch(fileUrl, { cache: "no-store" });
+      if (!res.ok) {
+        const d = await res.json().catch(() => null);
+        throw new Error(d?.error || `Download failed (${res.status}).`);
+      }
+      const blob = new Blob([await res.arrayBuffer()], { type: "application/octet-stream" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "WaveMatch-Sync.shortcut";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      setDone(true);
+    } catch (e) {
+      setErr((e as Error).message || "Download failed. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 backdrop-blur-sm sm:items-center sm:p-4" onClick={onClose}>
@@ -112,10 +156,33 @@ export default function PhoneSync({ query, onClose }: { query: string; onClose: 
                 Whatever plays on Spotify starts in Apple Music.
               </li>
             </ol>
-            <a href={fileUrl} target="_blank" rel="noopener" className="btn w-full justify-center bg-apple py-3 text-sm text-white">
-              Download shortcut
+            <button onClick={download} disabled={busy} className="btn w-full justify-center bg-apple py-3 text-sm text-white disabled:opacity-70">
+              {busy ? (
+                <>
+                  <Spinner className="h-4 w-4" /> Preparing your shortcut…
+                </>
+              ) : standalone ? (
+                "Download in Safari"
+              ) : done ? (
+                "Download again"
+              ) : (
+                "Download shortcut"
+              )}
+            </button>
+            {err && <p className="mt-3 rounded-2xl border border-apple/30 bg-apple/10 p-3 text-center text-sm text-white/80">{err}</p>}
+            {done && !err && (
+              <p className="mt-3 text-center text-xs text-white/60">
+                Downloaded. Open it from the arrow in Safari&apos;s address bar (or Files → Downloads).
+              </p>
+            )}
+            {standalone && (
+              <p className="mt-3 text-center text-xs text-white/50">
+                Home Screen apps can&apos;t download files, so this opens Safari to get it. Come back here after.
+              </p>
+            )}
+            <a href={fileUrl} className="mt-2 block text-center text-xs text-white/40 underline">
+              Download not starting? Tap here
             </a>
-            <p className="mt-3 text-center text-xs text-white/50">The download opens in its own Safari page, so WaveMatch stays right here.</p>
           </>
         )}
 
