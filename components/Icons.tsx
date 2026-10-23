@@ -82,3 +82,6 @@ export const RepeatIcon = ({ className = base, one }: P & { one?: boolean }) => 
 export const QueueIcon = ({ className = base }: P) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className={className}><rect x="3" y="3.5" width="18" height="7" rx="1.5" /><path d="M3 15h18M3 19.5h12" /></svg>
 );
+export const LockIcon = ({ className = base }: P) => (
+  <svg viewBox="0 0 24 24" fill="currentColor" className={className}><path d="M12 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5Zm-3 8V7a3 3 0 1 1 6 0v3H9Z" /></svg>
+);

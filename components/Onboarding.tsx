@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { AlertIcon, Spinner, SpotifyLogo } from "./Icons";
+import { AlertIcon, AppleMusicLogo, LockIcon, PhoneIcon, SparklesIcon, Spinner, SpotifyLogo } from "./Icons";
 
 export type ConnectedUser = { id: string; name: string; image: string | null };
 
@@ -37,65 +37,123 @@ export default function Onboarding({ onReady, onSignOut }: { onReady: (user: Con
     })();
   }, [onReady]);
 
-  return (
-    <main className="safe-x flex min-h-[100dvh] flex-col items-center justify-center pb-[env(safe-area-inset-bottom)] text-center">
-      {/* Only the sign-in screen has the moving glow; the app itself stays light. */}
-      <div className="aurora" aria-hidden>
-        <span />
-        <span />
-        <span />
-      </div>
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src="/icon-192.png" alt="" className="h-24 w-24 rounded-[22px] shadow-[0_20px_50px_-12px_rgba(250,45,72,.5)]" />
-      <h1 className="mt-6 text-[34px] font-bold tracking-tight">WaveMatch</h1>
-      <p className="mt-2 max-w-xs text-[17px] text-label2">Spotify picks the music. Apple Music on your iPhone plays it.</p>
+  const blocked = state.phase === "busy" || state.phase === "blocked";
 
-      <div className="mt-10 w-full max-w-xs">
+  return (
+    <main className="safe-x relative flex min-h-[100dvh] flex-col items-center pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-[max(2rem,env(safe-area-inset-top))]">
+      <div className="wm-onb-bg" aria-hidden />
+
+      <div className="flex w-full max-w-sm flex-1 flex-col justify-center">
+        {/* Header: icon, name, one line on what it does */}
+        <div className="wm-rise flex flex-col items-center text-center">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/icon-192.png"
+            alt=""
+            className="h-[72px] w-[72px] rounded-[18px] sm:h-[88px] sm:w-[88px] sm:rounded-[22px] shadow-[0_0_0_1px_rgba(255,255,255,.08),0_24px_60px_-16px_rgba(250,45,72,.6)]"
+          />
+          <h1 className="mt-5 text-[34px] font-bold leading-none tracking-[-0.02em] sm:mt-6 sm:text-[40px]">WaveMatch</h1>
+          <p className="mt-2.5 max-w-[20rem] text-[17px] leading-snug text-label2">Spotify picks the music. Apple Music plays it.</p>
+        </div>
+
+        {/* The bridge */}
+        <div className="wm-rise mt-7 flex items-center justify-center gap-3 sm:mt-9" style={{ animationDelay: "80ms" }} aria-hidden>
+          <span className="flex h-12 w-12 items-center justify-center rounded-full bg-white/[0.08] ring-1 ring-white/10">
+            <SpotifyLogo className="h-7 w-7 text-spotify" />
+          </span>
+          <svg viewBox="0 0 120 24" className="h-6 w-28">
+            <defs>
+              <linearGradient id="wm-onb-bridge" x1="0" x2="1">
+                <stop offset="0" stopColor="#1ed760" />
+                <stop offset="1" stopColor="#fa2d48" />
+              </linearGradient>
+            </defs>
+            <path d="M2 12 C 17 0, 32 0, 47 12 S 77 24, 92 12 S 110 4, 118 12" fill="none" stroke="url(#wm-onb-bridge)" strokeWidth="2.5" strokeLinecap="round" className="wm-wave" />
+          </svg>
+          <span className="flex h-12 w-12 items-center justify-center rounded-full bg-gradient-to-b from-[#fb5c74] to-[#fa233b] shadow-[0_8px_24px_-8px_rgba(250,45,72,.7)]">
+            <AppleMusicLogo className="h-6 w-6 text-white" />
+          </span>
+        </div>
+
+        {/* What happens, like an Apple welcome sheet */}
+        {/* Hidden while there's a problem to explain, so the explanation fits on screen. */}
+        <ul className={`wm-rise mt-8 space-y-4 sm:mt-10 sm:space-y-5 ${blocked ? "hidden" : ""}`} style={{ animationDelay: "160ms" }}>
+          <Feature icon={<SparklesIcon className="h-6 w-6" />} tint="text-spotify" title="Spotify's picks">
+            Search, your playlists and Spotify&apos;s algorithm choose what plays next.
+          </Feature>
+          <Feature icon={<PhoneIcon className="h-6 w-6" />} tint="text-apple" title="Heard in Apple Music">
+            The WaveMatch Sync shortcut plays every song in Apple Music on your iPhone.
+          </Feature>
+          <Feature icon={<LockIcon className="h-6 w-6" />} tint="text-[#0a84ff]" title="Private by design">
+            Only Spotify signs in. WaveMatch never sees your passwords.
+          </Feature>
+        </ul>
+      </div>
+
+      {/* Bottom: the one action, or what's wrong and what to do */}
+      <div className="wm-rise w-full max-w-sm pt-6" style={{ animationDelay: "240ms" }}>
         {state.phase === "loading" && (
-          <div className="flex justify-center text-label2">
+          <div className="flex h-[50px] items-center justify-center text-label2">
             <Spinner className="h-6 w-6" />
           </div>
         )}
+
         {(state.phase === "disconnected" || state.phase === "error") && (
           <>
-            {state.msg && <p className="mb-4 text-[15px] text-apple">{state.msg}</p>}
+            {state.msg && (
+              <p className="mb-4 flex items-start gap-2 rounded-2xl bg-white/[0.06] p-3 text-[15px] text-label2 ring-1 ring-white/10">
+                <AlertIcon className="mt-0.5 h-4 w-4 shrink-0 text-apple" />
+                {state.msg}
+              </p>
+            )}
             <a
               href="/api/auth/spotify/login"
-              className="flex h-[50px] w-full items-center justify-center gap-2 rounded-full bg-spotify text-[17px] font-semibold text-black transition active:scale-[0.98]"
+              className="flex h-[52px] w-full items-center justify-center gap-2.5 rounded-[14px] bg-white text-[17px] font-semibold text-black transition active:scale-[0.98] active:opacity-90"
             >
-              <SpotifyLogo className="h-6 w-6" /> Continue with Spotify
+              <SpotifyLogo className="h-6 w-6 text-[#1db954]" /> Continue with Spotify
             </a>
-            <p className="mt-4 text-[13px] text-label2">
-              WaveMatch reads your library and controls your Spotify playback. It never sees your password.
-            </p>
+            <p className="mt-3 text-center text-[13px] text-label3">You&apos;ll approve access on Spotify&apos;s own page.</p>
           </>
         )}
-        {state.phase === "busy" && (
-          <div className="rounded-2xl bg-surface p-4 text-left">
-            <div className="mb-1 flex items-center gap-2 font-semibold">
-              <AlertIcon className="h-4 w-4 text-apple" /> Spotify needs a short break
+
+        {blocked && (
+          <div className="overflow-hidden rounded-[20px] bg-[#1c1c1e]/90 ring-1 ring-white/10">
+            <div className="p-5 text-center">
+              <span className="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-apple/15">
+                <AlertIcon className="h-6 w-6 text-apple" />
+              </span>
+              <h2 className="mt-3 text-[17px] font-semibold">{state.phase === "busy" ? "Spotify needs a short break" : "Spotify blocked this sign-in"}</h2>
+              <p className="mt-1.5 text-[15px] leading-snug text-label2">
+                {state.phase === "busy"
+                  ? `Spotify limits how often apps can ask it things, and WaveMatch hit that limit. ${state.msg ?? ""}`
+                  : state.msg}
+              </p>
             </div>
-            <p className="mb-4 text-[15px] text-label2">
-              Spotify limits how often apps can ask it things, and WaveMatch hit that limit. You&apos;re still signed in. {state.msg}
-            </p>
-            <button onClick={() => window.location.reload()} className="text-[17px] font-semibold text-apple">
-              Try Again
-            </button>
-          </div>
-        )}
-        {state.phase === "blocked" && (
-          <div className="rounded-2xl bg-surface p-4 text-left">
-            <div className="mb-1 flex items-center gap-2 font-semibold">
-              <AlertIcon className="h-4 w-4 text-apple" /> Spotify blocked this login
+            {/* Two stacked buttons, like an iOS alert */}
+            <div className="grid grid-cols-2 border-t border-white/10 text-[17px]">
+              <button onClick={onSignOut} className="h-12 border-r border-white/10 text-apple transition active:bg-white/10">
+                Sign Out
+              </button>
+              <button onClick={() => window.location.reload()} className="h-12 font-semibold text-[#0a84ff] transition active:bg-white/10">
+                Try Again
+              </button>
             </div>
-            <p className="mb-4 text-[15px] text-label2">{state.msg}</p>
-            <button onClick={onSignOut} className="text-[17px] font-semibold text-apple">
-              Try Again
-            </button>
           </div>
         )}
       </div>
     </main>
+  );
+}
+
+function Feature({ icon, tint, title, children }: { icon: React.ReactNode; tint: string; title: string; children: React.ReactNode }) {
+  return (
+    <li className="flex items-start gap-4">
+      <span className={`mt-0.5 shrink-0 ${tint}`}>{icon}</span>
+      <span>
+        <span className="block text-[15px] font-semibold">{title}</span>
+        <span className="block text-[14px] leading-snug text-label2 sm:text-[15px]">{children}</span>
+      </span>
+    </li>
   );
 }
 

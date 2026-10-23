@@ -81,27 +81,34 @@ body {
   }
 }
 
-/* Ambient background */
-.aurora {
+/* Sign-in background: soft color fields drifting slowly. Gradients only (no blur filter), and only
+   transforms animate, so it stays smooth on iPhone. */
+.wm-onb-bg {
   position: fixed;
-  inset: 0;
+  inset: -20%;
   z-index: -1;
-  overflow: hidden;
-  background: radial-gradient(ellipse at top, #111325 0%, #05060a 60%);
+  background:
+    radial-gradient(circle at 22% 18%, rgba(30, 215, 96, 0.22), transparent 38%),
+    radial-gradient(circle at 82% 26%, rgba(250, 45, 72, 0.26), transparent 42%),
+    radial-gradient(circle at 50% 92%, rgba(124, 77, 255, 0.2), transparent 46%),
+    #000;
+  animation: wm-drift 24s ease-in-out infinite alternate;
+  will-change: transform;
 }
-.aurora span {
-  position: absolute;
-  border-radius: 9999px;
-  filter: blur(110px);
-  opacity: 0.3;
-  animation: drift 22s ease-in-out infinite alternate;
+@keyframes wm-drift {
+  from { transform: translate3d(-2%, -1%, 0) scale(1); }
+  to { transform: translate3d(2%, 2%, 0) scale(1.06); }
 }
-.aurora span:nth-child(1) { width: 46vw; height: 46vw; left: -10vw; top: -8vw; background: #1ed760; }
-.aurora span:nth-child(2) { width: 50vw; height: 50vw; right: -12vw; top: 10vw; background: #fa2d48; animation-delay: -6s; }
-.aurora span:nth-child(3) { width: 40vw; height: 40vw; left: 30vw; bottom: -20vw; background: #6d4aff; animation-delay: -12s; }
-@keyframes drift {
-  from { transform: translate3d(0, 0, 0) scale(1); }
-  to { transform: translate3d(4vw, 3vw, 0) scale(1.15); }
+/* Sign-in content rises in, one piece after another. */
+.wm-rise {
+  animation: wm-rise 0.7s cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+@keyframes wm-rise {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wm-onb-bg, .wm-rise { animation: none; }
 }
 
 input[type="range"].wm-range {
@@ -162,7 +169,6 @@ input[type="range"].wm-range::-moz-range-thumb {
 @keyframes wm-flow { to { stroke-dashoffset: -28; } }
 
 @media (prefers-reduced-motion: reduce) {
-  .aurora span { animation: none; }
   .wm-wave { animation: none; }
   .wm-liquid-layer, .wm-liquid-slide { animation: none !important; }
 }
