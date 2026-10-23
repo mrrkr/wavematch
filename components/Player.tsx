@@ -1,5 +1,7 @@
 "use client";
 
+import LightRays from "./LightRays";
+import { useCoverColor } from "@/lib/client/coverColor";
 import { memo, useEffect, useRef, useState } from "react";
 import {
   CheckIcon,
@@ -62,53 +64,6 @@ export type Controls = {
 };
 
 type P = { p: PlayerState; c: Controls };
-
-/* ───────────── Liquid waveform ───────────── */
-
-const LOOP = 1200; // one seamless loop, in SVG units
-const H = 200;
-
-// A filled sine wave from x=0 to 2·LOOP (so sliding it left by half loops seamlessly).
-function wave(period: number, amp: number, base: number) {
-  let d = `M0 ${base} Q${period / 4} ${base - 2 * amp} ${period / 2} ${base}`;
-  for (let x = period; x <= 2 * LOOP; x += period / 2) d += ` T${x} ${base}`;
-  return `${d} L${2 * LOOP} ${H} L0 ${H}Z`;
-}
-
-const LAYERS = [
-  { d: wave(600, 24, 92), from: "#fa2d48", dur: 11, swell: 5.5, opacity: 0.55 },
-  { d: wave(400, 18, 112), from: "#ff5e8a", dur: 7.5, swell: 4.2, opacity: 0.45, reverse: true },
-  { d: wave(300, 13, 132), from: "#bf5af2", dur: 5.5, swell: 3.4, opacity: 0.4 },
-];
-
-/**
- * Layers of liquid waves that flow behind the app while music plays and settle low when it stops.
- * Only transforms animate, so it stays smooth on iPhone.
- */
-export const LiquidWave = memo(function LiquidWave({ active, className = "" }: { active: boolean; className?: string }) {
-  return (
-    <div aria-hidden className={`wm-liquid overflow-hidden ${active ? "is-live" : ""} ${className}`}>
-      {LAYERS.map((l, i) => (
-        <div key={i} className="wm-liquid-layer absolute inset-0" style={{ animationDuration: `${l.swell}s`, opacity: l.opacity }}>
-          <svg
-            viewBox={`0 0 ${2 * LOOP} ${H}`}
-            preserveAspectRatio="none"
-            className="wm-liquid-slide absolute bottom-0 left-0 h-full w-[200%]"
-            style={{ animationDuration: `${l.dur}s`, animationDirection: l.reverse ? "reverse" : "normal" }}
-          >
-            <defs>
-              <linearGradient id={`wm-lq-${i}`} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0" stopColor={l.from} />
-                <stop offset="1" stopColor={l.from} stopOpacity="0" />
-              </linearGradient>
-            </defs>
-            <path d={l.d} fill={`url(#wm-lq-${i})`} />
-          </svg>
-        </div>
-      ))}
-    </div>
-  );
-});
 
 /* ───────────── Pieces ───────────── */
 
@@ -376,7 +331,7 @@ function UpNext({ p, c, dark = false }: P & { dark?: boolean }) {
 
 const title = (p: PlayerState) => (p.track ? p.track.name : "Not Playing");
 const artist = (p: PlayerState) => (p.track ? p.track.artists.join(", ") : "");
-const artOf = (p: PlayerState) => p.track?.artwork || p.song?.artwork || null;
+export const artOf = (p: PlayerState) => p.track?.artwork || p.song?.artwork || null;
 
 /* ───────────── Phone: MiniPlayer + full-screen Now Playing ───────────── */
 
@@ -413,6 +368,7 @@ export const MiniPlayer = memo(function MiniPlayer({ p, c, onOpen }: P & { onOpe
 /** Full-screen Now Playing on the phone. */
 export function NowPlaying({ p, c, open, onClose }: P & { open: boolean; onClose: () => void }) {
   const art = artOf(p);
+  const rays = useCoverColor(art);
   // Like Music: the artwork shrinks a little while paused.
   const shrink = !!p.track && !p.playing;
 
@@ -444,7 +400,7 @@ export function NowPlaying({ p, c, open, onClose }: P & { open: boolean; onClose
             </div>
           )}
           <div className="absolute inset-0 bg-gradient-to-b from-black/10 via-black/30 to-black/75" />
-          <LiquidWave active={p.live} className="pointer-events-none absolute inset-x-0 bottom-0 h-[40%] opacity-50" />
+          <LightRays color={rays} active={p.live} className="absolute inset-0 opacity-70" />
         </>
       )}
 

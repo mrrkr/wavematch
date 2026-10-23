@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Halftone from "./Halftone";
 import { AlertIcon, AppleMusicLogo, LockIcon, PhoneIcon, SparklesIcon, Spinner, SpotifyLogo } from "./Icons";
 
 export type ConnectedUser = { id: string; name: string; image: string | null };
@@ -59,7 +60,11 @@ export default function Onboarding({
 
   return (
     <main className="safe-x relative flex min-h-[100dvh] flex-col items-center justify-center pb-[max(2.5rem,env(safe-area-inset-bottom))] pt-[max(1.5rem,env(safe-area-inset-top))]">
-      <div className="wm-onb-bg" aria-hidden />
+      <Halftone className="-z-10">
+        <div className="wm-onb-bg" />
+      </Halftone>
+      {/* Keeps the sign-in card readable over the dots. */}
+      <div aria-hidden className="wm-onb-veil" />
 
       <div className="flex w-full max-w-sm flex-col">
         {/* Header: icon, name, one line on what it does */}

@@ -3,8 +3,10 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Art, LibraryView, SearchView, useList, type LibraryPage, type OnPlay } from "./Library";
 import HomeView, { GuestHome, type PhoneState } from "./Home";
-import { DesktopBar, DevicePicker, LiquidWave, MiniPlayer, NowPlaying, NowPlayingPanel, type Controls, type PlayerState } from "./Player";
+import { DesktopBar, DevicePicker, MiniPlayer, artOf, NowPlaying, NowPlayingPanel, type Controls, type PlayerState } from "./Player";
 import Toasts, { type Toast } from "./Toasts";
+import LightRays from "./LightRays";
+import { useCoverColor } from "@/lib/client/coverColor";
 import { ClockIcon, HeartIcon, HomeIcon, LibraryIcon, PhoneIcon, SearchIcon, SpotifyLogo } from "./Icons";
 import { guestSimilar, rememberGuestPlay } from "@/lib/client/guestApi";
 import { CodeEntry, type ConnectedUser } from "./Onboarding";
@@ -590,6 +592,7 @@ export default function Dashboard({
   );
 
   const row = useMemo(() => ({ currentId, playing }), [currentId, playing]);
+  const rays = useCoverColor(artOf(p));
   const openLibrary = useCallback(
     (page: LibraryPage) => {
       setTab("library");
@@ -611,7 +614,8 @@ export default function Dashboard({
         {desktop && <Sidebar tab={tab} onTab={setTab} onOpen={openLibrary} phone={phone} onPhoneSync={onPhoneSync} guest={guest} code={code} />}
 
         <div className="relative min-w-0 flex-1 overflow-hidden lg:rounded-lg lg:bg-[#121212]">
-          <LiquidWave active={p.live} className="pointer-events-none absolute inset-x-0 bottom-0 h-[34vh] opacity-40 lg:h-[45%] lg:opacity-25" />
+          {/* Light rays in the playing song's cover color (paused while Now Playing covers it). */}
+          <LightRays color={rays} active={p.live} paused={nowOpen} className="absolute inset-0 opacity-50 lg:opacity-40" />
           {(["home", "library", "search"] as const).map((id) => (
             <main
               key={id}
