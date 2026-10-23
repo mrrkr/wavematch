@@ -10,6 +10,9 @@ import { readPhoneKey } from "./phone";
 const HUBSIGN = "https://hubsign.routinehub.services/sign";
 const NAME = "WaveMatch Sync";
 
+/** Store key for a short-lived download link id → phone key. */
+export const downloadKey = (id: string) => `wm:dl:${id}`;
+
 async function signed(origin: string, key: string): Promise<Buffer> {
   const res = await fetch(HUBSIGN, {
     method: "POST",

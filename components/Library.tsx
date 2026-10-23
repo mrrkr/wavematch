@@ -1,8 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import { AlertIcon, BackIcon, ChevronRight, ClockIcon, HeartIcon, PlayIcon, PlaylistIcon, SearchIcon, Spinner } from "./Icons";
-import type { MatchState, Playlist, Track } from "@/lib/client/types";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { AlertIcon, BackIcon, ChevronRight, ClockIcon, HeartIcon, PlayIcon, PlaylistIcon, SearchIcon, ShuffleIcon, Spinner } from "./Icons";
+import type { Playlist, Track } from "@/lib/client/types";
 import {
   SpotifyError,
   getLikedTracks,
@@ -13,8 +13,11 @@ import {
   type Page,
 } from "@/lib/client/spotifyApi";
 
-export type OnPlay = (tracks: Track[], index: number, label: string) => void;
-export type RowState = { currentId: string | null; matches: Record<string, MatchState>; playing: boolean };
+/** Play `tracks[index]` on Spotify. `context` plays a whole playlist from there; `single` plays just
+ *  that song so Spotify's autoplay continues with songs like it. */
+export type PlayOptions = { context?: string; single?: boolean };
+export type OnPlay = (tracks: Track[], index: number, label: string, opts?: PlayOptions) => void;
+export type RowState = { currentId: string | null; playing: boolean };
 
 type ListState<T> = { items: T[]; next: number | null; loading: boolean; error?: string };
 const empty = <T,>(): ListState<T> => ({ items: [], next: 0, loading: false });
@@ -61,18 +64,40 @@ export function useList<T>(fetcher: (offset: number) => Promise<Page<T>>, key: s
 
 /* ───────────────────────── Library tab ───────────────────────── */
 
-type Page2 = "playlists" | "liked" | "recent" | Playlist;
+export type LibraryPage = "playlists" | "liked" | "recent" | Playlist;
 
-export function LibraryView({ onPlay, row }: { onPlay: OnPlay; row: RowState }) {
-  const [stack, setStack] = useState<Page2[]>([]);
+export const LibraryView = memo(function LibraryView({
+  onPlay,
+  row,
+  openRequest,
+}: {
+  onPlay: OnPlay;
+  row: RowState;
+  /** A page picked in the desktop sidebar. */
+  openRequest?: { page: LibraryPage; n: number } | null;
+}) {
+  const [stack, setStack] = useState<LibraryPage[]>([]);
+  useEffect(() => {
+    if (openRequest) setStack([openRequest.page]);
+  }, [openRequest]);
   const page = stack[stack.length - 1];
-  const push = (p: Page2) => setStack((s) => [...s, p]);
+  const push = (p: LibraryPage) => setStack((s) => [...s, p]);
   const pop = () => setStack((s) => s.slice(0, -1));
   const [playlists, loadPlaylists] = useList<Playlist>((o) => getPlaylists(o), "playlists");
 
   if (page === "liked") return <TrackPage title="Liked Songs" back="Library" onBack={pop} fetcher={getLikedTracks} listKey="liked" onPlay={onPlay} row={row} />;
   if (page === "recent")
-    return <TrackPage title="Recently Played" back="Library" onBack={pop} fetcher={() => getRecentTracks()} listKey="recent" onPlay={onPlay} row={row} />;
+    return (
+      <TrackPage
+        title="Recently Played"
+        back="Library"
+        onBack={pop}
+        fetcher={() => getRecentTracks()}
+        listKey="recent"
+        onPlay={(t, i, l) => onPlay(t, i, l, { single: true })}
+        row={row}
+      />
+    );
   if (page === "playlists")
     return (
       <div className="wm-page">
@@ -109,12 +134,12 @@ export function LibraryView({ onPlay, row }: { onPlay: OnPlay; row: RowState }) 
       <PlaylistGrid list={playlists} load={loadPlaylists} onOpen={push} />
     </div>
   );
-}
+});
 
 function PlaylistGrid({ list, load, onOpen }: { list: ListState<Playlist>; load: () => void; onOpen: (p: Playlist) => void }) {
   return (
     <>
-      <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-5 sm:grid-cols-3">
+      <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-5 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
         {list.items.map((p) => (
           <button key={p.id} onClick={() => onOpen(p)} className="min-w-0 text-left transition active:opacity-60">
             <Art src={p.image} className="aspect-square w-full rounded-lg shadow-art" />
@@ -142,15 +167,16 @@ export function PlaylistPage({
   row: RowState;
 }) {
   const [tracks, load] = useList<Track>((o) => getPlaylistTracks(playlist.id, o), playlist.id);
+  const context = `spotify:playlist:${playlist.id}`;
   return (
     <div className="wm-page">
       <NavBack label={back} onClick={onBack} />
       <div className="mt-2 flex flex-col items-center text-center">
-        <Art src={playlist.image} className="aspect-square w-[min(64vw,260px)] rounded-xl shadow-art" />
+        <Art src={playlist.image} className="aspect-square w-[min(64vw,240px)] rounded-xl shadow-art" />
         <h1 className="mt-5 text-[22px] font-bold leading-tight">{playlist.name}</h1>
         <p className="text-[17px] text-apple">{playlist.owner}</p>
         <div className="mt-4 grid w-full max-w-sm grid-cols-2 gap-3">
-          <button className="wm-pill" disabled={!tracks.items.length} onClick={() => onPlay(tracks.items, 0, playlist.name)}>
+          <button className="wm-pill" disabled={!tracks.items.length} onClick={() => onPlay(tracks.items, 0, playlist.name, { context })}>
             <PlayIcon className="h-4 w-4" /> Play
           </button>
           <button
@@ -161,14 +187,12 @@ export function PlaylistPage({
               onPlay(s, 0, playlist.name);
             }}
           >
-            <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M3 7h3.5c2 0 3.2 1 4.3 2.6l2.4 4.8c1.1 1.6 2.3 2.6 4.3 2.6H21M18 4l3 3-3 3M3 17h3.5c1.2 0 2.1-.4 2.9-1M15 8.1c.8-.7 1.6-1.1 2.5-1.1H21M18 14l3 3-3 3" />
-            </svg>
+            <ShuffleIcon className="h-4 w-4" />
             Shuffle
           </button>
         </div>
       </div>
-      <TrackList list={tracks} load={load} label={playlist.name} onPlay={onPlay} row={row} className="mt-6" />
+      <TrackList list={tracks} load={load} label={playlist.name} onPlay={onPlay} row={row} context={context} className="mt-6" />
     </div>
   );
 }
@@ -202,30 +226,56 @@ function TrackPage({
 
 /* ───────────────────────── Search tab ───────────────────────── */
 
-export function SearchView({ onPlay, row, active }: { onPlay: OnPlay; row: RowState; active: boolean }) {
+const RECENT_KEY = "wm_recent_searches";
+const readRecent = (): string[] => {
+  try {
+    return JSON.parse(localStorage.getItem(RECENT_KEY) || "[]").slice(0, 8);
+  } catch {
+    return [];
+  }
+};
+
+export const SearchView = memo(function SearchView({ onPlay, row }: { onPlay: OnPlay; row: RowState }) {
   const [draft, setDraft] = useState("");
   const [query, setQuery] = useState("");
-  const input = useRef<HTMLInputElement>(null);
+  const [recentSearches, setRecentSearches] = useState<string[]>([]);
+  useEffect(() => setRecentSearches(readRecent()), []);
+  const remember = (q: string) => {
+    const next = [q, ...readRecent().filter((x) => x.toLowerCase() !== q.toLowerCase())].slice(0, 8);
+    setRecentSearches(next);
+    try {
+      localStorage.setItem(RECENT_KEY, JSON.stringify(next));
+    } catch {}
+  };
+  const clearRecent = () => {
+    setRecentSearches([]);
+    try {
+      localStorage.removeItem(RECENT_KEY);
+    } catch {}
+  };
 
   // Search as you type, with a short pause so we don't hit Spotify on every key.
   useEffect(() => {
     const t = setTimeout(() => setQuery(draft.trim()), 350);
     return () => clearTimeout(t);
   }, [draft]);
-  useEffect(() => {
-    if (active && !draft) input.current?.focus({ preventScroll: true });
-  }, [active]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const [found, load] = useList<Track>((o) => searchTracks(query, o), `search:${query}`, !query);
+  // Shown before you type, like Spotify: what you actually played on Spotify lately.
+  const [recent, loadRecent] = useList<Track>(() => getRecentTracks(), "search-recent");
+  // A song from search plays on its own, so Spotify's autoplay continues with songs like it.
+  const playFound: OnPlay = (tracks, i, label) => {
+    remember(query);
+    onPlay(tracks, i, label, { single: true });
+  };
 
   return (
     <div className="wm-page">
       <h1 className="wm-title mt-10">Search</h1>
-      <div className="sticky top-0 z-10 -mx-4 bg-black/80 px-4 pb-3 pt-[max(.5rem,env(safe-area-inset-top))] backdrop-blur-xl">
+      <div className="sticky top-0 z-10 -mx-4 bg-black px-4 pb-3 pt-[max(.5rem,env(safe-area-inset-top))] lg:bg-[#121212]">
         <label className="flex h-11 items-center gap-2 rounded-xl bg-fill px-3">
           <SearchIcon className="h-[18px] w-[18px] shrink-0 text-label2" />
           <input
-            ref={input}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
@@ -236,7 +286,7 @@ export function SearchView({ onPlay, row, active }: { onPlay: OnPlay; row: RowSt
             }}
             type="search"
             enterKeyHint="search"
-            placeholder="Songs and artists on Spotify"
+            placeholder="What do you want to listen to?"
             className="min-w-0 flex-1 bg-transparent text-[17px] outline-none placeholder:text-label2"
             aria-label="Search Spotify"
           />
@@ -248,17 +298,33 @@ export function SearchView({ onPlay, row, active }: { onPlay: OnPlay; row: RowSt
         </label>
       </div>
       {query ? (
-        <TrackList list={found} load={load} label={`Search: ${query}`} onPlay={onPlay} row={row} empty="No songs found. Try another spelling." />
+        <TrackList list={found} load={load} label={`Search: ${query}`} onPlay={playFound} row={row} empty="No songs found. Try another spelling." />
       ) : (
-        <div className="py-16 text-center">
-          <SearchIcon className="mx-auto h-10 w-10 text-label3" />
-          <p className="mt-3 text-[17px] font-semibold">Search Spotify</p>
-          <p className="mt-1 text-[15px] text-label2">Tap a result and it plays on Apple Music.</p>
-        </div>
+        <>
+          {recentSearches.length > 0 && (
+            <section className="mt-2">
+              <div className="flex items-baseline justify-between">
+                <h2 className="wm-h2">Recent Searches</h2>
+                <button onClick={clearRecent} className="text-[15px] text-apple">
+                  Clear
+                </button>
+              </div>
+              <div className="mt-3 flex flex-wrap gap-2">
+                {recentSearches.map((q) => (
+                  <button key={q} onClick={() => setDraft(q)} className="rounded-full bg-surface px-3.5 py-2 text-[15px] active:bg-surface2">
+                    {q}
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+          <h2 className="wm-h2 mt-7">Recently Played on Spotify</h2>
+          <TrackList list={recent} load={loadRecent} label="Recently Played" onPlay={(t, i, l) => onPlay(t, i, l, { single: true })} row={row} className="mt-2" />
+        </>
       )}
     </div>
   );
-}
+});
 
 /* ───────────────────────── Shared pieces ───────────────────────── */
 
@@ -271,12 +337,15 @@ export function TrackList({
   className = "",
   empty = "Nothing here yet.",
   limit,
+  context,
 }: {
   list: ListState<Track>;
   load: () => void;
   label: string;
   onPlay: OnPlay;
   row: RowState;
+  /** Spotify playlist the songs belong to, so it plays on from the tapped song. */
+  context?: string;
   className?: string;
   empty?: string;
   limit?: number;
@@ -291,8 +360,7 @@ export function TrackList({
             track={t}
             current={t.id === row.currentId}
             playing={row.playing}
-            match={row.matches[t.id]}
-            onClick={() => onPlay(list.items, i, label)}
+            onClick={() => onPlay(list.items, i, label, context ? { context } : undefined)}
           />
         ))}
       </ul>
@@ -350,13 +418,11 @@ function TrackRow({
   track,
   current,
   playing,
-  match,
   onClick,
 }: {
   track: Track;
   current: boolean;
   playing: boolean;
-  match?: MatchState;
   onClick: () => void;
 }) {
   return (
@@ -375,12 +441,6 @@ function TrackRow({
             <span className={`block truncate text-[16px] ${current ? "text-apple" : ""}`}>{track.name}</span>
             <span className="block truncate text-[14px] text-label2">{track.artists.join(", ")}</span>
           </span>
-          {match === "missing" && (
-            <span title="Not on Apple Music" aria-label="Not on Apple Music" className="text-apple">
-              <AlertIcon className="h-4 w-4" />
-            </span>
-          )}
-          {match === "pending" && <Spinner className="h-3.5 w-3.5 text-label2" />}
         </span>
       </button>
     </li>
@@ -404,7 +464,7 @@ export function Bars() {
   return (
     <span className="inline-flex h-3.5 items-end gap-[2px]" aria-label="Playing">
       {[0, 1, 2].map((i) => (
-        <span key={i} className="w-[3px] rounded-sm bg-current" style={{ animation: `wm-bar .9s ${i * 0.15}s ease-in-out infinite alternate` }} />
+        <span key={i} className="h-full w-[3px] origin-bottom rounded-sm bg-current" style={{ animation: `wm-bar .9s ${i * 0.15}s ease-in-out infinite alternate` }} />
       ))}
     </span>
   );

@@ -128,7 +128,7 @@ input[type="range"].wm-range::-moz-range-thumb {
   background: #fff;
 }
 
-@keyframes wm-bar { from { height: 3px; } to { height: 14px; } }
+@keyframes wm-bar { from { transform: scaleY(0.22); } to { transform: scaleY(1); } }
 
 /* Liquid waveform: layers slide sideways and swell while music plays, and sink low when it stops. */
 .wm-liquid-layer {

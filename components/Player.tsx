@@ -1,43 +1,65 @@
 "use client";
 
-import { useEffect } from "react";
-import { AlertIcon, ChevronDown, NextIcon, PauseIcon, PlayIcon, PrevIcon, Spinner, VolumeIcon } from "./Icons";
+import { memo, useEffect, useRef, useState } from "react";
+import {
+  CheckIcon,
+  ChevronDown,
+  DeviceIcon,
+  NextIcon,
+  PauseIcon,
+  PhoneIcon,
+  PlayIcon,
+  PrevIcon,
+  QueueIcon,
+  RepeatIcon,
+  ShuffleIcon,
+  SparklesIcon,
+  Spinner,
+  VolumeIcon,
+} from "./Icons";
 import { Art, Bars, fmt } from "./Library";
-import type { AppleSong, MatchState, Track } from "@/lib/client/types";
-import { appleMusicUrl, embedUrl } from "@/lib/client/itunes";
+import type { AppleSong, Track } from "@/lib/client/types";
+import { appleMusicUrl } from "@/lib/client/itunes";
+import { getDevices, type Device, type Repeat } from "@/lib/client/spotifyApi";
+
+export type PlayerState = {
+  track: Track | null;
+  /** The same song on Apple Music, for "Open in Music". */
+  song: AppleSong | null;
+  resolving: boolean;
+  playing: boolean;
+  /** Music is audibly playing somewhere (drives the waveform). */
+  live: boolean;
+  /** Spotify's playback position, read at `at`. */
+  progressMs: number;
+  at: number;
+  upNext: Track[];
+  /** The Spotify device that's playing, e.g. "Rick's PC". */
+  device: Device | null;
+  shuffle: boolean;
+  repeat: Repeat;
+  phoneConnected: boolean;
+  /** No Spotify device: WaveMatch sends songs straight to the iPhone, without Spotify's picks. */
+  manual: boolean;
+};
 
 export type Controls = {
   toggle: () => void;
   next: () => void;
   prev: () => void;
-  seek: (s: number) => void;
-  volume: (v: number) => void;
+  seek: (ms: number) => void;
   jump: (i: number) => void;
+  similar: () => void;
+  similarBusy: boolean;
+  shuffle: () => void;
+  repeat: () => void;
+  volume: (pct: number) => void;
+  transfer: (device: Device) => void;
+  /** Show the device list. */
+  devices: () => void;
 };
 
-type PlayerProps = {
-  track: Track | null;
-  song: AppleSong | null;
-  source: string;
-  resolving: boolean;
-  playing: boolean;
-  time: { cur: number; dur: number };
-  volume: number;
-  locked: string | null;
-  queue: Track[];
-  index: number;
-  matches: Record<string, MatchState>;
-  controls: Controls;
-  embed: boolean;
-  /** Following Spotify: Next/Previous skip on Spotify. */
-  follow: boolean;
-  /** Music is audibly playing somewhere (drives the waveform). */
-  live: boolean;
-  /** Free mode: the Apple Music web player is shown only on request. */
-  showEmbed: boolean;
-  onShowEmbed: () => void;
-  phoneConnected: boolean;
-};
+type P = { p: PlayerState; c: Controls };
 
 /* ───────────── Liquid waveform ───────────── */
 
@@ -61,7 +83,7 @@ const LAYERS = [
  * Layers of liquid waves that flow behind the app while music plays and settle low when it stops.
  * Only transforms animate, so it stays smooth on iPhone.
  */
-export function LiquidWave({ active, className = "" }: { active: boolean; className?: string }) {
+export const LiquidWave = memo(function LiquidWave({ active, className = "" }: { active: boolean; className?: string }) {
   return (
     <div aria-hidden className={`wm-liquid overflow-hidden ${active ? "is-live" : ""} ${className}`}>
       {LAYERS.map((l, i) => (
@@ -84,92 +106,307 @@ export function LiquidWave({ active, className = "" }: { active: boolean; classN
       ))}
     </div>
   );
-}
+});
 
-function Transport({ p, size = "lg" }: { p: PlayerProps; size?: "lg" | "md" }) {
-  const big = size === "lg";
-  const canPrev = p.follow || p.index > 0;
-  const canNext = p.follow || p.index + 1 < p.queue.length;
+/* ───────────── Pieces ───────────── */
+
+/** Progress bar with its own 1-second clock, so the rest of the app doesn't re-render. */
+function Progress({ p, c, compact = false }: P & { compact?: boolean }) {
+  const dur = p.track?.durationMs ?? 0;
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (!p.playing || p.manual) return;
+    const t = setInterval(() => tick((n) => n + 1), 1000);
+    return () => clearInterval(t);
+  }, [p.playing, p.manual]);
+  if (p.manual || !dur) return compact ? null : <div className="h-[30px]" />;
+  const ms = Math.min(dur, p.progressMs + (p.playing ? Date.now() - p.at : 0));
+  const pct = (ms / dur) * 100;
   return (
-    <div className="flex items-center justify-between px-3">
-      <button className="wm-icon h-16 w-16" onClick={p.controls.prev} disabled={!canPrev || !!p.locked} aria-label="Previous">
-        <PrevIcon className={big ? "h-10 w-10" : "h-8 w-8"} />
-      </button>
-      <button
-        className="flex h-[78px] w-[78px] items-center justify-center rounded-full bg-white text-black shadow-[0_8px_30px_rgba(0,0,0,.35)] transition active:scale-95 disabled:opacity-40"
-        onClick={p.controls.toggle}
-        disabled={!p.track || !!p.locked}
-        aria-label={p.playing ? "Pause" : "Play"}
-      >
-        {p.playing ? <PauseIcon className="h-9 w-9" /> : <PlayIcon className="ml-1 h-9 w-9" />}
-      </button>
-      <button className="wm-icon h-16 w-16" onClick={p.controls.next} disabled={!canNext || !!p.locked} aria-label="Next">
-        <NextIcon className={big ? "h-10 w-10" : "h-8 w-8"} />
-      </button>
+    <div className={compact ? "flex w-full items-center gap-2 text-[11px] tabular-nums text-label2" : ""}>
+      {compact && <span className="w-9 text-right">{fmt(ms / 1000)}</span>}
+      <input
+        type="range"
+        className="wm-range w-full"
+        min={0}
+        max={dur}
+        step={1000}
+        value={ms}
+        style={{ ["--p" as any]: `${pct}%` }}
+        onChange={(e) => c.seek(Number(e.target.value))}
+        aria-label="Seek"
+      />
+      {compact ? (
+        <span className="w-9">{fmt(dur / 1000)}</span>
+      ) : (
+        <div className="mt-1.5 flex justify-between text-[12px] font-medium tabular-nums text-white/60">
+          <span>{fmt(ms / 1000)}</span>
+          <span>-{fmt((dur - ms) / 1000)}</span>
+        </div>
+      )}
     </div>
   );
 }
 
-/** The bar that floats above the tab bar, like Music's MiniPlayer. Tap it to open Now Playing. */
-export function MiniPlayer({ p, onOpen }: { p: PlayerProps; onOpen: () => void }) {
-  const art = p.song?.artwork || p.track?.artwork || null;
-  const pct = p.time.dur ? (p.time.cur / p.time.dur) * 100 : 0;
+function Transport({ p, c, size = "lg" }: P & { size?: "lg" | "sm" }) {
+  const lg = size === "lg";
+  const off = !p.track || p.manual;
   return (
-    <div className="wm-glass relative flex h-16 items-center gap-2 overflow-hidden rounded-[32px] pl-2.5 pr-1.5">
-      <button onClick={onOpen} className="flex min-w-0 flex-1 items-center gap-3 text-left" aria-label="Open Now Playing">
-        <span id="wm-mini-art" className="relative h-11 w-11 shrink-0 overflow-hidden rounded-[10px] shadow-art">
-          <Art src={art} className="h-full w-full" />
-          {p.resolving && (
-            <span className="absolute inset-0 flex items-center justify-center bg-black/50">
-              <Spinner className="h-4 w-4" />
-            </span>
-          )}
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="flex items-center gap-2">
-            <span className="truncate text-[15px] font-medium">{p.track ? p.song?.name || p.track.name : "Not Playing"}</span>
-            {p.live && p.track && (
-              <span className="shrink-0 text-apple">
-                <Bars />
-              </span>
-            )}
-          </span>
-          {p.track && (
-            <span className="block truncate text-[13px] text-label2">
-              {p.resolving
-                ? "Finding on Apple Music…"
-                : p.phoneConnected
-                  ? `On your iPhone · ${p.song?.artist || p.track.artists.join(", ")}`
-                  : p.song?.artist || p.track.artists.join(", ")}
-            </span>
-          )}
-        </span>
+    <div className={`flex items-center ${lg ? "justify-between" : "justify-center gap-4"}`}>
+      <Toggle on={p.shuffle} disabled={off} onClick={c.shuffle} label="Shuffle" lg={lg}>
+        <ShuffleIcon className={lg ? "h-6 w-6" : "h-[18px] w-[18px]"} />
+      </Toggle>
+      <button className={`wm-icon ${lg ? "h-16 w-16" : "h-9 w-9 text-label2 hover:text-white"}`} onClick={c.prev} disabled={!p.track} aria-label="Previous">
+        <PrevIcon className={lg ? "h-10 w-10" : "h-5 w-5"} />
       </button>
-      <button className="wm-icon h-12 w-12" onClick={p.controls.toggle} disabled={!p.track || !!p.locked} aria-label={p.playing ? "Pause" : "Play"}>
-        {p.playing ? <PauseIcon className="h-7 w-7" /> : <PlayIcon className="h-7 w-7" />}
+      <button
+        className={`flex items-center justify-center rounded-full bg-white text-black transition active:scale-95 disabled:opacity-40 ${
+          lg ? "h-[78px] w-[78px] shadow-[0_8px_30px_rgba(0,0,0,.35)]" : "h-9 w-9 hover:scale-105"
+        }`}
+        onClick={c.toggle}
+        disabled={!p.track}
+        aria-label={p.playing ? "Pause" : "Play"}
+      >
+        {p.playing ? <PauseIcon className={lg ? "h-9 w-9" : "h-[18px] w-[18px]"} /> : <PlayIcon className={`${lg ? "ml-1 h-9 w-9" : "ml-0.5 h-[18px] w-[18px]"}`} />}
       </button>
-      <button className="wm-icon h-12 w-12" onClick={p.controls.next} disabled={(!p.follow && p.index + 1 >= p.queue.length) || !!p.locked} aria-label="Next">
-        <NextIcon className="h-7 w-7" />
+      <button className={`wm-icon ${lg ? "h-16 w-16" : "h-9 w-9 text-label2 hover:text-white"}`} onClick={c.next} disabled={!p.track} aria-label="Next">
+        <NextIcon className={lg ? "h-10 w-10" : "h-5 w-5"} />
       </button>
-      {!p.embed && p.song && (
-        <span className="absolute inset-x-6 bottom-0 h-[2px]" aria-hidden>
-          <span className="block h-full rounded-full bg-white/70" style={{ width: `${pct}%` }} />
+      <Toggle on={p.repeat !== "off"} disabled={off} onClick={c.repeat} label={`Repeat: ${p.repeat}`} lg={lg}>
+        <RepeatIcon one={p.repeat === "track"} className={lg ? "h-6 w-6" : "h-[18px] w-[18px]"} />
+      </Toggle>
+    </div>
+  );
+}
+
+/** Shuffle / Repeat: green with a dot when on, like Spotify. */
+function Toggle({ on, disabled, onClick, label, lg, children }: { on: boolean; disabled: boolean; onClick: () => void; label: string; lg: boolean; children: React.ReactNode }) {
+  return (
+    <button
+      onClick={onClick}
+      disabled={disabled}
+      aria-label={label}
+      aria-pressed={on}
+      title={label}
+      className={`wm-icon relative ${lg ? "h-11 w-11" : "h-8 w-8"} ${on ? "text-spotify" : lg ? "text-white/70" : "text-label2 hover:text-white"}`}
+    >
+      {children}
+      {on && <span className="absolute bottom-0.5 left-1/2 h-1 w-1 -translate-x-1/2 rounded-full bg-spotify" />}
+    </button>
+  );
+}
+
+/** "Similar Songs": Spotify queues songs like this one next (same vibe, genre and language). */
+function SimilarButton({ p, c, variant = "pill" }: P & { variant?: "pill" | "icon" }) {
+  const disabled = !p.track || p.manual || c.similarBusy;
+  if (variant === "icon")
+    return (
+      <button className="wm-icon h-10 w-10 text-label2 hover:text-white" onClick={c.similar} disabled={disabled} title="Similar Songs" aria-label="Similar Songs">
+        {c.similarBusy ? <Spinner className="h-5 w-5" /> : <SparklesIcon className="h-5 w-5" />}
+      </button>
+    );
+  return (
+    <button
+      onClick={c.similar}
+      disabled={disabled}
+      className="inline-flex h-10 items-center gap-2 rounded-full bg-white/15 px-4 text-[15px] font-semibold transition active:scale-95 active:bg-white/25 disabled:opacity-40"
+    >
+      {c.similarBusy ? <Spinner className="h-4 w-4" /> : <SparklesIcon className="h-4 w-4" />}
+      Similar Songs
+    </button>
+  );
+}
+
+/** Where it's playing. Tap to pick another Spotify device. */
+function Where({ p, c }: P) {
+  if (!p.track && !p.device) return null;
+  return (
+    <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-[13px] font-medium text-white/75">
+      <button onClick={c.devices} className="flex items-center gap-1.5 rounded-full px-2 py-1 active:bg-white/10">
+        <DeviceIcon className="h-4 w-4 text-spotify" /> {p.device ? `Spotify on ${p.device.name}` : "Pick a Spotify device"}
+      </button>
+      {p.phoneConnected && (
+        <span className="flex items-center gap-1.5">
+          <PhoneIcon className="h-4 w-4 text-apple" /> Apple Music on iPhone
         </span>
       )}
     </div>
   );
 }
 
-/**
- * Full-screen Now Playing. It stays mounted while closed (just moved off screen) so the
- * Apple Music web player, when shown, keeps playing.
- */
-export function NowPlaying({ p, open, onClose }: { p: PlayerProps; open: boolean; onClose: () => void }) {
-  const art = p.song?.artwork || p.track?.artwork || null;
-  const pct = p.time.dur ? (p.time.cur / p.time.dur) * 100 : 0;
-  const upNext = p.queue.slice(p.index + 1, p.index + 31);
+/** Spotify's "Connect to a device": move playback to the computer, phone or a speaker. */
+export function DevicePicker({ p, c, open, onClose }: P & { open: boolean; onClose: () => void }) {
+  const [list, setList] = useState<Device[] | null>(null);
+  const [error, setError] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    setError(false);
+    getDevices()
+      .then(setList)
+      .catch(() => setError(true));
+    // Escape closes only this sheet, not Now Playing underneath it.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopImmediatePropagation();
+      onClose();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [open, onClose]);
+  if (!open) return null;
+  return (
+    <div className="fixed inset-0 z-50" role="dialog" aria-modal="true" aria-label="Connect to a device">
+      <div className="absolute inset-0 bg-black/50" onClick={onClose} />
+      <div className="wm-glass absolute inset-x-2 bottom-[max(.5rem,env(safe-area-inset-bottom))] mx-auto max-w-md rounded-3xl p-4 lg:inset-x-auto lg:bottom-24 lg:right-4 lg:w-80 lg:rounded-xl">
+        <h2 className="text-[17px] font-semibold">Connect to a device</h2>
+        <p className="mt-1 text-[13px] text-label2">
+          Keep Spotify on your computer (it can be muted) so Apple Music on your iPhone plays the songs. An iPhone can only play one music app at a time.
+        </p>
+        <ul className="mt-3">
+          {list === null && !error && (
+            <li className="flex justify-center py-4 text-label2">
+              <Spinner className="h-5 w-5" />
+            </li>
+          )}
+          {error && <li className="py-3 text-[15px] text-label2">Couldn&apos;t load your devices. Try again.</li>}
+          {list?.length === 0 && <li className="py-3 text-[15px] text-label2">No devices. Open Spotify on your computer, then try again.</li>}
+          {list?.map((d) => {
+            const current = d.active || d.id === p.device?.id;
+            return (
+              <li key={d.id}>
+                <button
+                  onClick={() => {
+                    if (!current) c.transfer(d);
+                    onClose();
+                  }}
+                  className="flex w-full items-center gap-3 rounded-xl px-2 py-2.5 text-left active:bg-white/10 lg:hover:bg-white/[0.06]"
+                >
+                  {d.type === "Smartphone" ? <PhoneIcon className="h-6 w-6 shrink-0 text-label2" /> : <DeviceIcon className="h-6 w-6 shrink-0 text-label2" />}
+                  <span className="min-w-0 flex-1">
+                    <span className={`block truncate text-[16px] ${current ? "text-spotify" : ""}`}>{d.name}</span>
+                    <span className="block text-[12px] text-label2">{current ? "Playing now" : d.type}</span>
+                  </span>
+                  {current && <CheckIcon className="h-5 w-5 text-spotify" />}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+    </div>
+  );
+}
+
+/** Spotify volume for the device that's playing, sent once you stop dragging. */
+function Volume({ p, c }: P) {
+  const remote = p.device?.volume ?? null;
+  const [v, setV] = useState<number | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const before = useRef(50);
+  const shown = v ?? remote ?? 0;
+  useEffect(() => () => clearTimeout(timer.current), []);
+  if (remote === null) return null;
+  const set = (pct: number) => {
+    setV(pct);
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => {
+      c.volume(pct);
+      // Let Spotify report the new volume before showing its value again.
+      setTimeout(() => setV(null), 2500);
+    }, 250);
+  };
+  return (
+    <div className="flex w-32 items-center gap-1.5">
+      <button
+        className="wm-icon h-8 w-8 shrink-0 text-label2 hover:text-white"
+        onClick={() => {
+          if (shown > 0) before.current = shown;
+          set(shown > 0 ? 0 : before.current || 50);
+        }}
+        aria-label={shown > 0 ? "Mute Spotify" : "Unmute Spotify"}
+        title={shown > 0 ? "Mute Spotify" : "Unmute Spotify"}
+      >
+        <VolumeIcon muted={shown === 0} className="h-[18px] w-[18px]" />
+      </button>
+      <input
+        type="range"
+        className="wm-range w-full"
+        min={0}
+        max={100}
+        value={shown}
+        style={{ ["--p" as any]: `${shown}%` }}
+        onChange={(e) => set(Number(e.target.value))}
+        aria-label="Spotify volume"
+      />
+    </div>
+  );
+}
+
+function UpNext({ p, c, dark = false }: P & { dark?: boolean }) {
+  const list = p.upNext.slice(0, 30);
+  return (
+    <ul className="mt-1">
+      {list.length === 0 && (
+        <li className={`py-3 text-[15px] ${dark ? "text-label2" : "text-white/60"}`}>
+          {p.manual ? "Open Spotify on any device to get its picks here." : "Spotify's next songs show up here. Tap Similar Songs to fill it."}
+        </li>
+      )}
+      {list.map((t, i) => (
+        <li key={`${t.id}-${i}`}>
+          <button onClick={() => c.jump(i)} className="flex w-full items-center gap-3 rounded-lg py-2 text-left transition active:opacity-60 lg:px-2 lg:hover:bg-white/[0.06]">
+            <Art src={t.artwork} className="h-11 w-11 rounded-md" />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[15px]">{t.name}</span>
+              <span className={`block truncate text-[13px] ${dark ? "text-label2" : "text-white/60"}`}>{t.artists.join(", ")}</span>
+            </span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+const title = (p: PlayerState) => (p.track ? p.track.name : "Not Playing");
+const artist = (p: PlayerState) => (p.track ? p.track.artists.join(", ") : "");
+const artOf = (p: PlayerState) => p.track?.artwork || p.song?.artwork || null;
+
+/* ───────────── Phone: MiniPlayer + full-screen Now Playing ───────────── */
+
+/** The bar that floats above the tab bar, like Music's MiniPlayer. Tap it to open Now Playing. */
+export const MiniPlayer = memo(function MiniPlayer({ p, c, onOpen }: P & { onOpen: () => void }) {
+  return (
+    <div className="wm-glass relative flex h-16 items-center gap-2 overflow-hidden rounded-[32px] pl-2.5 pr-1.5">
+      <button onClick={onOpen} className="flex min-w-0 flex-1 items-center gap-3 text-left" aria-label="Open Now Playing">
+        <span className="relative h-11 w-11 shrink-0 overflow-hidden rounded-[10px] shadow-art">
+          <Art src={artOf(p)} className="h-full w-full" />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="flex items-center gap-2">
+            <span className="truncate text-[15px] font-medium">{title(p)}</span>
+            {p.live && p.track && (
+              <span className="shrink-0 text-apple">
+                <Bars />
+              </span>
+            )}
+          </span>
+          {p.track && <span className="block truncate text-[13px] text-label2">{artist(p)}</span>}
+        </span>
+      </button>
+      <button className="wm-icon h-12 w-12" onClick={c.toggle} disabled={!p.track} aria-label={p.playing ? "Pause" : "Play"}>
+        {p.playing ? <PauseIcon className="h-7 w-7" /> : <PlayIcon className="h-7 w-7" />}
+      </button>
+      <button className="wm-icon h-12 w-12" onClick={c.next} disabled={!p.track} aria-label="Next">
+        <NextIcon className="h-7 w-7" />
+      </button>
+    </div>
+  );
+});
+
+/** Full-screen Now Playing on the phone. */
+export function NowPlaying({ p, c, open, onClose }: P & { open: boolean; onClose: () => void }) {
+  const art = artOf(p);
   // Like Music: the artwork shrinks a little while paused.
-  const shrink = !p.embed && !!p.track && !p.playing;
+  const shrink = !!p.track && !p.playing;
 
   useEffect(() => {
     if (!open) return;
@@ -189,16 +426,19 @@ export function NowPlaying({ p, open, onClose }: { p: PlayerProps; open: boolean
         open ? "translate-y-0" : "translate-y-full"
       }`}
     >
-      {/* The artwork's colors wash the background, like Music. */}
-      {/* Blurred at a quarter size, then scaled up: same look, a fraction of the work. */}
-      {art && open && (
-        <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden>
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={art} alt="" className="absolute left-0 top-0 h-1/4 w-1/4 origin-top-left scale-[4] object-cover opacity-70 blur-xl saturate-150" />
-        </div>
+      {open && (
+        <>
+          {/* Blurred at a quarter size, then scaled up: same look, a fraction of the work. */}
+          {art && (
+            <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={art} alt="" className="absolute left-0 top-0 h-1/4 w-1/4 origin-top-left scale-[4] object-cover opacity-70 blur-xl saturate-150" />
+            </div>
+          )}
+          <div className="absolute inset-0 bg-gradient-to-b from-black/10 via-black/30 to-black/75" />
+          <LiquidWave active={p.live} className="pointer-events-none absolute inset-x-0 bottom-0 h-[40%] opacity-50" />
+        </>
       )}
-      <div className="absolute inset-0 bg-gradient-to-b from-black/10 via-black/30 to-black/70" />
-      {open && <LiquidWave active={p.live} className="pointer-events-none absolute inset-x-0 bottom-0 h-[42%] opacity-60" />}
 
       <div className="relative mx-auto flex h-full max-w-lg flex-col overflow-y-auto px-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-[max(.75rem,env(safe-area-inset-top))]">
         <div className="flex items-center justify-between">
@@ -208,147 +448,138 @@ export function NowPlaying({ p, open, onClose }: { p: PlayerProps; open: boolean
           <span className="h-[5px] w-9 rounded-full bg-white/40" aria-hidden />
           <span className="h-11 w-11" />
         </div>
-        {p.source && <p className="-mt-1 truncate text-center text-[13px] text-white/70">Playing from {p.source}</p>}
 
-        <div className="flex justify-center pt-6">
+        <div className="flex justify-center pt-4">
           <div
-            id="wm-now-art"
-            className={`relative aspect-square w-full max-w-[360px] overflow-hidden rounded-xl shadow-[0_24px_60px_-12px_rgba(0,0,0,.6)] transition-transform duration-500 ease-[cubic-bezier(.32,.72,0,1)] ${
+            className={`relative aspect-square w-full max-w-[min(340px,38dvh)] overflow-hidden rounded-xl shadow-[0_24px_60px_-12px_rgba(0,0,0,.6)] transition-transform duration-500 ease-[cubic-bezier(.32,.72,0,1)] ${
               shrink ? "scale-[.86]" : ""
             }`}
           >
             <Art src={art} className="h-full w-full" />
-            {p.resolving && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/50 text-[15px] text-white/90 backdrop-blur-sm">
-                <Spinner className="h-6 w-6" /> Finding on Apple Music…
-              </div>
-            )}
           </div>
         </div>
 
         <div className="mt-7 flex items-end gap-3">
           <div className="min-w-0 flex-1">
-            <div className="truncate text-[22px] font-semibold leading-tight">{p.track ? p.song?.name || p.track.name : "Not Playing"}</div>
-            <div className="truncate text-[20px] text-white/70">
-              {p.track ? p.song?.artist || p.track.artists.join(", ") : "Pick a song from your Spotify library."}
-            </div>
+            <div className="truncate text-[22px] font-semibold leading-tight">{title(p)}</div>
+            <div className="truncate text-[20px] text-white/70">{p.track ? artist(p) : "Pick a song from your Spotify library."}</div>
           </div>
-          {p.song && !p.resolving && (
+          {p.song && (
             <a
               href={appleMusicUrl(p.song.id)}
               target="_blank"
               rel="noopener noreferrer"
-              className="shrink-0 rounded-full bg-white/15 px-3 py-1.5 text-[13px] font-semibold backdrop-blur-md active:bg-white/25"
+              className="shrink-0 rounded-full bg-white/15 px-3 py-1.5 text-[13px] font-semibold active:bg-white/25"
             >
               Open in Music
             </a>
           )}
         </div>
 
-        {p.locked && (
-          <div className="mt-4 flex gap-2 rounded-xl bg-black/30 p-3 text-[15px] text-white/90">
-            <AlertIcon className="mt-0.5 h-4 w-4 shrink-0 text-apple" /> {p.locked}
-          </div>
-        )}
+        <div className="mt-5">
+          <Progress p={p} c={c} />
+        </div>
+        <div className="mt-2">
+          <Transport p={p} c={c} />
+        </div>
+        <div className="mt-5 flex justify-center">
+          <SimilarButton p={p} c={c} />
+        </div>
+        <div className="mt-5">
+          <Where p={p} c={c} />
+        </div>
 
-        {p.embed ? (
-          <div className="mt-8">
-            {p.phoneConnected && p.track && (
-              <p className="mb-4 flex items-center justify-center gap-2 text-[13px] font-medium text-white/80">
-                <span className="h-2 w-2 rounded-full bg-apple" /> Playing in Apple Music on your iPhone
-              </p>
-            )}
-            <Transport p={p} />
-            <div className="mt-6 flex justify-center">
-              <button onClick={p.onShowEmbed} className="rounded-full px-3 py-2 text-[13px] font-medium text-white/70 active:bg-white/10">
-                {p.showEmbed ? "Hide player on this device" : "Listen on this device instead"}
-              </button>
-            </div>
-            {p.showEmbed &&
-              (p.song && !p.resolving ? (
-                <iframe
-                  key={p.song.id}
-                  src={embedUrl(p.song.id)}
-                  title={`${p.song.name} on Apple Music`}
-                  allow="autoplay *; encrypted-media *; fullscreen *; clipboard-write"
-                  sandbox="allow-forms allow-popups allow-same-origin allow-scripts allow-storage-access-by-user-activation allow-top-navigation-by-user-activation"
-                  className="mt-2 h-[175px] w-full overflow-hidden rounded-xl border-0"
-                />
-              ) : (
-                <div className="mt-2 flex h-[175px] items-center justify-center rounded-xl bg-black/25 text-[15px] text-white/70">
-                  {p.resolving ? "Finding on Apple Music…" : "Pick a song from Spotify"}
-                </div>
-              ))}
-          </div>
-        ) : (
-          <>
-            <div className="mt-6">
-              <input
-                type="range"
-                className="wm-range w-full"
-                min={0}
-                max={p.time.dur || 0}
-                step={0.5}
-                value={Math.min(p.time.cur, p.time.dur || 0)}
-                style={{ ["--p" as any]: `${pct}%` }}
-                onChange={(e) => p.controls.seek(Number(e.target.value))}
-                disabled={!p.song || !!p.locked}
-                aria-label="Seek"
-              />
-              <div className="mt-1.5 flex justify-between text-[12px] font-medium tabular-nums text-white/60">
-                <span>{fmt(p.time.cur)}</span>
-                <span>-{fmt(Math.max(p.time.dur - p.time.cur, 0))}</span>
-              </div>
-            </div>
-            <div className="mt-4">
-              <Transport p={p} />
-            </div>
-            <div className="mt-4 flex items-center gap-3 text-white/60">
-              <VolumeIcon className="h-4 w-4" muted />
-              <input
-                type="range"
-                className="wm-range flex-1"
-                min={0}
-                max={1}
-                step={0.01}
-                value={p.volume}
-                style={{ ["--p" as any]: `${p.volume * 100}%` }}
-                onChange={(e) => p.controls.volume(Number(e.target.value))}
-                aria-label="Volume"
-              />
-              <VolumeIcon className="h-5 w-5" />
-            </div>
-          </>
-        )}
-
-        <h2 className="mt-8 text-[17px] font-semibold">Up Next</h2>
-        <ul className="mt-1">
-          {upNext.length === 0 && <li className="py-3 text-[15px] text-white/60">Nothing queued. Spotify&apos;s next song plays here when you follow it.</li>}
-          {upNext.map((t, k) => {
-            const i = p.index + 1 + k;
-            const m = p.matches[t.id];
-            return (
-              <li key={`${t.id}-${i}`}>
-                <button onClick={() => p.controls.jump(i)} disabled={!!p.locked} className="flex w-full items-center gap-3 py-2 text-left active:opacity-60">
-                  <Art src={t.artwork} className="h-11 w-11 rounded-md" />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[15px]">{t.name}</span>
-                    <span className="block truncate text-[13px] text-white/60">{t.artists.join(", ")}</span>
-                  </span>
-                  {m === "missing" && (
-                    <span className="text-apple" title="Not on Apple Music, will be skipped" aria-label="Not on Apple Music">
-                      <AlertIcon className="h-4 w-4" />
-                    </span>
-                  )}
-                  {m === "pending" && <Spinner className="h-3.5 w-3.5 text-white/60" />}
-                </button>
-              </li>
-            );
-          })}
-        </ul>
+        <h2 className="mt-8 text-[17px] font-semibold">Up Next{p.manual ? "" : " on Spotify"}</h2>
+        <UpNext p={p} c={c} />
       </div>
     </section>
   );
 }
 
-export type { PlayerProps };
+/* ───────────── Computer: bottom bar + Now Playing panel, like Spotify desktop ───────────── */
+
+export const DesktopBar = memo(function DesktopBar({ p, c, panel, onPanel }: P & { panel: boolean; onPanel: () => void }) {
+  return (
+    <div className="grid h-[76px] grid-cols-[minmax(0,1fr)_minmax(0,600px)_minmax(0,1fr)] items-center gap-4 px-2">
+      <div className="flex min-w-0 items-center gap-3">
+        <Art src={artOf(p)} className="h-14 w-14 shrink-0 rounded-md" />
+        <span className="min-w-0">
+          <span className="flex items-center gap-2">
+            <span className="truncate text-[14px] font-medium">{title(p)}</span>
+            {p.live && p.track && (
+              <span className="shrink-0 text-spotify">
+                <Bars />
+              </span>
+            )}
+          </span>
+          <span className="block truncate text-[12px] text-label2">{artist(p)}</span>
+        </span>
+      </div>
+      <div className="flex flex-col items-center gap-1">
+        <Transport p={p} c={c} size="sm" />
+        <Progress p={p} c={c} compact />
+      </div>
+      <div className="flex min-w-0 items-center justify-end gap-1 text-label2">
+        {p.phoneConnected && (
+          <span className="mr-1 hidden items-center gap-1.5 text-[12px] xl:flex" title="Apple Music on your iPhone is following">
+            <PhoneIcon className="h-4 w-4 text-apple" /> iPhone
+          </span>
+        )}
+        <SimilarButton p={p} c={c} variant="icon" />
+        <button
+          className={`wm-icon h-9 w-9 ${panel ? "text-spotify" : "hover:text-white"}`}
+          onClick={onPanel}
+          aria-label="Now Playing and Up Next"
+          aria-pressed={panel}
+          title="Now Playing and Up Next"
+        >
+          <QueueIcon className="h-[18px] w-[18px]" />
+        </button>
+        <button
+          className={`wm-icon h-9 w-9 ${p.device ? "text-spotify" : "hover:text-white"}`}
+          onClick={c.devices}
+          aria-label="Connect to a device"
+          title={p.device ? `Playing on ${p.device.name}` : "Connect to a device"}
+        >
+          <DeviceIcon className="h-[18px] w-[18px]" />
+        </button>
+        <Volume p={p} c={c} />
+      </div>
+    </div>
+  );
+});
+
+export function NowPlayingPanel({ p, c }: P) {
+  return (
+    <div className="scroll-soft flex h-full flex-col overflow-y-auto rounded-lg bg-[#121212] p-4">
+      <h2 className="text-[16px] font-bold">{p.track ? p.track.album || "Now Playing" : "Now Playing"}</h2>
+      <Art src={artOf(p)} className="mt-4 aspect-square w-full rounded-lg shadow-art" />
+      <div className="mt-4 flex items-start gap-2">
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-[22px] font-bold leading-tight">{title(p)}</div>
+          <div className="truncate text-[15px] text-label2">{artist(p)}</div>
+        </div>
+        {p.song && (
+          <a href={appleMusicUrl(p.song.id)} target="_blank" rel="noopener noreferrer" className="mt-1 shrink-0 text-[12px] font-semibold text-apple hover:underline">
+            Open in Music
+          </a>
+        )}
+      </div>
+      <div className="mt-4">
+        <SimilarButton p={p} c={c} />
+      </div>
+      <div className="mt-4 rounded-lg bg-white/[0.06] p-3">
+        <button onClick={c.devices} className="flex w-full items-center gap-2 text-left text-[13px] hover:underline">
+          <DeviceIcon className="h-4 w-4 shrink-0 text-spotify" />
+          <span className="truncate">{p.device ? `Spotify on ${p.device.name}` : "No Spotify device. Connect one"}</span>
+        </button>
+        <div className="mt-1.5 flex items-center gap-2 text-[13px] text-label2">
+          <PhoneIcon className={`h-4 w-4 shrink-0 ${p.phoneConnected ? "text-apple" : ""}`} />
+          {p.phoneConnected ? "Apple Music on iPhone is following" : "iPhone not connected"}
+        </div>
+      </div>
+      <h3 className="mt-6 text-[16px] font-bold">Up Next</h3>
+      <UpNext p={p} c={c} dark />
+    </div>
+  );
+}

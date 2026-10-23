@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { CheckIcon, Spinner } from "./Icons";
 
 // "Set up iPhone sync": gives the WaveMatch Sync shortcut its own Spotify grant, then opens a
@@ -50,7 +50,25 @@ export default function PhoneSync({ query, onClose }: { query: string; onClose: 
       .finally(() => setLoading(false));
   }, [query]);
 
-  const fileUrl = key ? `/s/${encodeURIComponent(key)}/WaveMatch-Sync.shortcut` : "";
+  // The key never goes in a URL: the server swaps it for a download link that expires in 15 minutes.
+  const [fileUrl, setFileUrl] = useState("");
+  const linkAt = useRef(0);
+  const newLink = useCallback(async (): Promise<string> => {
+    const res = await fetch("/api/phone/download", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ key }),
+    });
+    const d = await res.json().catch(() => null);
+    if (!res.ok || !d?.url) throw new Error(d?.error || "Couldn't prepare the download. Set up iPhone sync again.");
+    linkAt.current = Date.now();
+    setFileUrl(d.url);
+    return d.url;
+  }, [key]);
+  useEffect(() => {
+    if (key) newLink().catch(() => {});
+  }, [key, newLink]);
+  const fresh = () => fileUrl && Date.now() - linkAt.current < 10 * 60_000;
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
   const [err, setErr] = useState("");
@@ -66,15 +84,20 @@ export default function PhoneSync({ query, onClose }: { query: string; onClose: 
   // Fetch the signed file here (signing takes a few seconds) and save it without leaving the page,
   // so there's never a blank screen to get stuck on.
   async function download() {
-    if (!fileUrl || busy) return;
-    if (standalone) {
+    if (!key || busy) return;
+    if (standalone && fresh()) {
       window.location.href = `x-safari-${window.location.origin}${fileUrl}`;
       return;
     }
     setBusy(true);
     setErr("");
     try {
-      const res = await fetch(fileUrl, { cache: "no-store" });
+      const link = fresh() ? fileUrl : await newLink();
+      if (standalone) {
+        window.location.href = `x-safari-${window.location.origin}${link}`;
+        return;
+      }
+      const res = await fetch(link, { cache: "no-store" });
       if (!res.ok) {
         const d = await res.json().catch(() => null);
         throw new Error(d?.error || `Download failed (${res.status}).`);
@@ -180,9 +203,11 @@ export default function PhoneSync({ query, onClose }: { query: string; onClose: 
                 Home Screen apps can&apos;t download files, so this opens Safari to get it. Come back here after.
               </p>
             )}
-            <a href={fileUrl} className="mt-2 block text-center text-xs text-white/40 underline">
-              Download not starting? Tap here
-            </a>
+            {fileUrl && (
+              <a href={fileUrl} className="mt-2 block text-center text-xs text-white/40 underline">
+                Download not starting? Tap here
+              </a>
+            )}
           </>
         )}
 

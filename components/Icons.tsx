@@ -64,3 +64,21 @@ export const ClockIcon = ({ className = base }: P) => (
 export const PlaylistIcon = ({ className = base }: P) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" className={className}><path d="M4 6h11M4 11h11M4 16h7" /><path d="M19 5v10.5" /><circle cx="17" cy="16" r="2.2" fill="currentColor" /></svg>
 );
+export const SparklesIcon = ({ className = base }: P) => (
+  <svg viewBox="0 0 24 24" fill="currentColor" className={className}><path d="M10 2.5c.3 0 .5.2.6.5l1 3.4a4 4 0 0 0 2.8 2.8l3.4 1a.6.6 0 0 1 0 1.2l-3.4 1a4 4 0 0 0-2.8 2.8l-1 3.4a.6.6 0 0 1-1.2 0l-1-3.4a4 4 0 0 0-2.8-2.8l-3.4-1a.6.6 0 0 1 0-1.2l3.4-1A4 4 0 0 0 8.4 6.4l1-3.4c.1-.3.3-.5.6-.5Zm8.5 11c.2 0 .4.1.4.3l.5 1.5c.2.6.6 1 1.2 1.2l1.5.5a.4.4 0 0 1 0 .8l-1.5.5c-.6.2-1 .6-1.2 1.2l-.5 1.5a.4.4 0 0 1-.8 0l-.5-1.5a1.9 1.9 0 0 0-1.2-1.2l-1.5-.5a.4.4 0 0 1 0-.8l1.5-.5c.6-.2 1-.6 1.2-1.2l.5-1.5c0-.2.2-.3.4-.3Z" /></svg>
+);
+export const DeviceIcon = ({ className = base }: P) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><rect x="2.5" y="4" width="13" height="10" rx="1.5" /><path d="M6 18h6" /><rect x="17.5" y="8" width="4" height="12" rx="1" /></svg>
+);
+export const ShuffleIcon = ({ className = base }: P) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M3 7h3.5c2 0 3.2 1 4.3 2.6l2.4 4.8c1.1 1.6 2.3 2.6 4.3 2.6H21M18 4l3 3-3 3M3 17h3.5c1.2 0 2.1-.4 2.9-1M15 8.1c.8-.7 1.6-1.1 2.5-1.1H21M18 14l3 3-3 3" /></svg>
+);
+export const RepeatIcon = ({ className = base, one }: P & { one?: boolean }) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" className={className}>
+    <path d="M17 2.5 20.5 6 17 9.5M3.5 11V9.5A3.5 3.5 0 0 1 7 6h13.5M7 21.5 3.5 18 7 14.5M20.5 13v1.5A3.5 3.5 0 0 1 17 18H3.5" />
+    {one && <path d="M11.2 10.6 12.4 10v4.4" strokeWidth="1.8" />}
+  </svg>
+);
+export const QueueIcon = ({ className = base }: P) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className={className}><rect x="3" y="3.5" width="18" height="7" rx="1.5" /><path d="M3 15h18M3 19.5h12" /></svg>
+);

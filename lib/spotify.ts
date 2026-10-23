@@ -4,12 +4,10 @@ import { SESSION_COOKIE, cookieOptions, seal, unseal, type SpotifySession } from
 const ACCOUNTS = "https://accounts.spotify.com";
 export const API = "https://api.spotify.com/v1";
 
-// streaming + user-read-email/private are required by the Web Playback SDK,
-// which we use only to verify the account is Premium.
+// Only what WaveMatch uses: your library to pick from, and control of your Spotify playback
+// (Spotify's own algorithm picks what's next; WaveMatch follows it).
 export const SCOPES = [
   "user-read-private",
-  "user-read-email",
-  "streaming",
   "playlist-read-private",
   "playlist-read-collaborative",
   "user-read-recently-played",
@@ -18,6 +16,9 @@ export const SCOPES = [
   "user-read-playback-state",
   "user-modify-playback-state",
 ].join(" ");
+
+// The iPhone shortcut only reads what's playing.
+export const PHONE_SCOPES = ["user-read-currently-playing", "user-read-playback-state"].join(" ");
 
 export function env(name: string): string {
   const v = process.env[name]?.trim();

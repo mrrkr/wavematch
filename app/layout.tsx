@@ -21,11 +21,6 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="en">
       <body className="min-h-screen font-sans">
-        <div className="aurora" aria-hidden>
-          <span />
-          <span />
-          <span />
-        </div>
         {children}
       </body>
     </html>

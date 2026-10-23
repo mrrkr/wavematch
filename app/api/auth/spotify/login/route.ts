@@ -1,6 +1,6 @@
 import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { SCOPES, env, redirectUri } from "@/lib/spotify";
+import { PHONE_SCOPES, SCOPES, env, redirectUri } from "@/lib/spotify";
 import { PURPOSE_COOKIE, STATE_COOKIE, VERIFIER_COOKIE, cookieOptions } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
@@ -16,7 +16,7 @@ export async function GET(req: NextRequest) {
   const params = new URLSearchParams({
     response_type: "code",
     client_id: env("SPOTIFY_CLIENT_ID"),
-    scope: SCOPES,
+    scope: forPhone ? PHONE_SCOPES : SCOPES,
     redirect_uri: redirectUri(req.nextUrl.origin),
     state,
     show_dialog: "true",

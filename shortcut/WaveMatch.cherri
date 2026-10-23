@@ -1,7 +1,7 @@
 /*
  WaveMatch Sync: plays whatever Spotify is playing in the Apple Music app.
  Compiled with Cherri (github.com/electrikmilk/cherri) by scripts/build-shortcut.py.
- /api/shortcut fills in the site's URL and the person's key, signs it and serves it for one-tap install.
+ The download link (/s/<id>/…) fills in the site's URL and the person's key, signs it and serves it.
 */
 
 #define name WaveMatch Sync
@@ -12,7 +12,7 @@
 #include 'actions/web'
 #include 'actions/text'
 
-// Filled in per person by /api/shortcut: their encrypted Spotify key for this shortcut.
+// Filled in per person at download: their encrypted Spotify key for this shortcut.
 @key = "__WAVEMATCH_KEY__"
 if @key !contains "wmp." {
     alert("This shortcut isn't linked. Open WaveMatch on your iPhone, tap the phone button and install it again.", "WaveMatch")
@@ -65,36 +65,14 @@ repeat i for 5000 {
             const query = getValue(data, "query")
             const title = getValue(data, "title")
             const artist = getValue(data, "artist")
-            const appleTitle = getValue(data, "apple_title")
-            @want = "{appleTitle}"
-            const link = getValue(data, "url")
             const found = rawAction("is.workflow.actions.searchitunes", {
                 "WFSearchTerm": "{query}",
                 "WFItemLimit": 1
             })
             if found {
-                // Way 1: play the Apple Music result directly.
+                // Plays in the background: the Apple Music app never opens.
                 playMusic(found)
-                wait(2)
-                const now1 = getCurrentSong()
-                const name1 = getMusicDetail(now1, "Title")
-                @n1 = "{name1}"
-                if @n1 contains @want {
-                    showNotification("{artist}", "Now playing: {title}")
-                } else {
-                    // Music can take a moment to start; look once more before falling back.
-                    wait(3)
-                    const now2 = getCurrentSong()
-                    const name2 = getMusicDetail(now2, "Title")
-                    @n2 = "{name2}"
-                    if @n2 contains @want {
-                        showNotification("{artist}", "Now playing: {title}")
-                    } else {
-                        // Way 2: open the song in Apple Music; one tap on Play.
-                        openURL("{link}")
-                        showNotification("Apple Music is open on {title}. Tap Play.", "Tap Play")
-                    }
-                }
+                showNotification("{artist}", "Now playing: {title}")
             } else {
                 showNotification("Apple Music didn't find {title} by {artist}. Play another song in Spotify.", "Not found")
             }

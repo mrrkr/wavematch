@@ -1,68 +1,65 @@
 # WaveMatch
 
-Browse with Spotify, listen on Apple Music. WaveMatch reads your Spotify library (playlists, recently played, liked songs), finds each track in the Apple Music catalog (ISRC first, then title + artist), and plays it through MusicKit. Next, Previous and auto-advance always follow the Spotify list.
+Spotify picks the music, Apple Music on your iPhone plays it.
 
-**Both subscriptions are required.** Users must have Spotify Premium *and* an active Apple Music subscription, or the app stops at the connect screen with an explanation.
+Spotify plays on one of your devices (a computer is best, and it can be muted) and its own algorithm decides what comes next. The **WaveMatch Sync** iOS shortcut watches your Spotify and plays the same song in the Apple Music app on your iPhone. The website is the remote: search, your library, Next / Previous, shuffle, repeat, devices, volume, and **Similar Songs**, which has Spotify line up songs like the current one.
+
+Every open copy of the site (computer and iPhone) reads Spotify's state every few seconds, so a change made anywhere shows up everywhere without a refresh.
 
 ## Stack
 
 - Next.js 15 (App Router, route handlers as the backend) + React 19 + Tailwind CSS 3
-- GSAP for transitions (the artwork "bridge" from the Spotify list into the Apple Music player)
-- Spotify Web API (OAuth authorization code flow) and Web Playback SDK (Premium check only)
-- Apple MusicKit JS v3 + Apple Music API
+- Spotify Web API (playback control through Spotify Connect)
+- iTunes Search API (finds the Apple Music version of a song, no Apple sign-in)
+- Upstash Redis for the iPhone link (presence, songs picked on the site, play/pause)
+- The iOS shortcut is written in [Cherri](https://github.com/electrikmilk/cherri) and signed at download
 
 ## Project structure
 
 ```
 app/
-  page.tsx                         Connect screen → player
-  callback/route.ts                Spotify OAuth redirect (…/callback)
-  api/auth/spotify/login/route.ts  Starts Spotify OAuth with PKCE (CSRF state cookie)
-  api/auth/logout/route.ts         Clears the session
-  api/spotify/status/route.ts      Who is signed in (+ plan, when Spotify provides it)
-  api/spotify/token/route.ts       Short-lived access token for the Premium check
-  api/spotify/[...path]/route.ts   Read-only allowlisted proxy to the Spotify Web API
-  api/apple/developer-token/route.ts  Signs the Apple Music developer token (ES256)
+  page.tsx                          Sign in with Spotify → the app
+  callback/route.ts                 Spotify OAuth redirect
+  api/auth/spotify/login            Starts Spotify OAuth (PKCE; ?for=phone gets the shortcut its own grant)
+  api/auth/logout                   Clears the session
+  api/spotify/[...path]             Read-only allowlisted proxy to the Spotify Web API
+  api/spotify/play                  Play songs or a playlist on the listener's Spotify
+  api/spotify/player/[action]       next / previous / pause / play / seek / volume / shuffle / repeat / transfer
+  api/spotify/radio                 Similar Songs: lets Spotify's autoplay fill Up Next from the current song
+  api/phone                         Polled by the shortcut: what to play in Apple Music, plus pause/play
+  api/phone/{status,send,control}   iPhone presence, send a song (no Spotify device), play/pause
+  api/phone/{key,download}          Shortcut setup: encrypted key → 15-minute download link
+  s/[id]/[file]                     The signed .shortcut file for a download link
 components/
-  Onboarding.tsx   Two-step connect + Premium / subscription gate
-  Dashboard.tsx    Queue state, MusicKit events, auto-advance, bridge animation
-  Library.tsx      Left: Spotify playlists / recent / liked
-  PlayerPanel.tsx  Right: Apple Music now playing, controls, volume, Up next
+  Dashboard.tsx   Spotify state sync, controls, phone + desktop layouts
+  Player.tsx      MiniPlayer, Now Playing, desktop bar, Up Next, device picker, liquid waveform
+  Home.tsx, Library.tsx, Onboarding.tsx, PhoneSync.tsx
 lib/
-  session.ts       AES-256-GCM encrypted httpOnly cookie holding Spotify tokens
-  spotify.ts       Token exchange, silent refresh, authenticated fetch
-  appleToken.ts    Developer token signing
-  client/match.ts  Spotify → Apple Music matching (ISRC, then scored search)
-  client/musickit.ts  MusicKit loader + subscription check
-  client/premium.ts   Spotify Premium check via the Web Playback SDK
+  spotify.ts, session.ts       OAuth, encrypted httpOnly session cookie, token refresh
+  spotifyPlayer.ts             Spotify Connect playback with device wake-up
+  phone.ts, phoneSong.ts       Shortcut key and song payloads
+  http.ts                      Same-origin check for every state-changing POST
+shortcut/WaveMatch.cherri      Shortcut source (python3 scripts/build-shortcut.py → lib/shortcutTemplate.ts)
 ```
 
-## How tokens are handled
+## Security
 
-- Spotify login uses the Authorization Code flow with PKCE, so no client secret is needed or stored.
-- Spotify access + refresh tokens are stored only in an httpOnly, SameSite=Lax cookie (AES-256-GCM encrypted when `SESSION_SECRET` is set). Browser JavaScript can't read the refresh token.
-- Every Spotify call goes through `/api/spotify/*`, which refreshes the access token when it has under a minute left (or after a 401) and re-saves the cookie, so expiry is invisible to the user.
-- The Apple Music developer token is signed on the server from your `.p8` key; the key never leaves the server. MusicKit stores the user's Music User Token itself.
+- Only Spotify is signed in to. Apple Music needs no login: the shortcut uses the Music app that is already signed in on the iPhone.
+- Spotify tokens live only in an httpOnly, SameSite=Lax cookie (AES-256-GCM encrypted with `SESSION_SECRET`).
+- The shortcut gets its own Spotify grant with read-only playback scopes, stored encrypted inside the shortcut. That key never appears in a URL: the site trades it for a random 15-minute download link.
+- Every POST that changes something checks the request comes from the site itself (no cross-site requests).
+- Security headers on every page: CSP, `frame-ancestors 'none'`, HSTS, `nosniff`, `no-referrer`, Permissions-Policy.
 
 ## Setup
 
-### 1. Spotify
+### Spotify
 
-In the [Spotify dashboard](https://developer.spotify.com/dashboard) for the WaveMatch app:
+In the [Spotify dashboard](https://developer.spotify.com/dashboard):
 
-- Redirect URIs: `https://wavematch-bay.vercel.app/callback` and, for local dev, `http://127.0.0.1:3000/callback` (Spotify rejects `localhost`).
-- APIs: Web API and Web Playback SDK (already enabled).
-- **Development Mode limits (Feb 2026 rules):** the app owner's account must have Premium, and only users you add under *User Management* (max 5) can sign in. To open WaveMatch to the public you must apply for Extended Quota Mode.
+- Redirect URIs: `https://wavematch-bay.vercel.app/callback` and, for local dev, `http://127.0.0.1:3000/callback`.
+- Development Mode: the app owner needs Premium, and only users added under *User Management* can sign in. Playback control needs Premium.
 
-### 2. Apple Music
-
-Requires a paid [Apple Developer Program](https://developer.apple.com/programs/) membership.
-
-1. *Certificates, Identifiers & Profiles → Identifiers → +* → **Media IDs**, create one (e.g. `media.app.wavematch`) with MusicKit enabled.
-2. *Keys → +*, enable **Media Services (MusicKit, ShazamKit…)**, pick the Media ID, download `AuthKey_XXXXXXXXXX.p8` (downloadable once).
-3. Note your **Key ID** (from the key) and **Team ID** (top-right of the developer portal / Membership page).
-
-### 3. Environment variables
+### Environment variables
 
 Copy `.env.example` to `.env.local` and fill it in. In Vercel, add the same variables under *Project → Settings → Environment Variables*.
 
@@ -70,24 +67,28 @@ Copy `.env.example` to `.env.local` and fill it in. In Vercel, add the same vari
 |---|---|
 | `NEXT_PUBLIC_APP_URL` | `https://wavematch-bay.vercel.app` (local: `http://127.0.0.1:3000`) |
 | `SPOTIFY_CLIENT_ID` | From the Spotify dashboard |
-| `SPOTIFY_REDIRECT_URI` | `https://wavematch-bay.vercel.app/callback` (local: `http://127.0.0.1:3000/callback`) |
-| `SESSION_SECRET` | Optional, recommended. `openssl rand -base64 48`; encrypts the session cookie |
-| `APPLE_TEAM_ID` | Apple Team ID |
-| `APPLE_KEY_ID` | MusicKit key ID |
-| `APPLE_MUSIC_PRIVATE_KEY` | `base64 -i AuthKey_XXXX.p8 \| tr -d '\n'` (or the PEM with `\n` escapes) |
+| `SPOTIFY_CLIENT_SECRET` | From the Spotify dashboard (the iPhone shortcut's sign-in) |
+| `SPOTIFY_REDIRECT_URI` | `https://wavematch-bay.vercel.app/callback` |
+| `SESSION_SECRET` | `openssl rand -base64 48` |
+| `KV_REST_API_URL`, `KV_REST_API_TOKEN` | Upstash Redis (Vercel's Upstash integration sets these) |
 
-### 4. Run
+### Run
 
 ```bash
 npm install
 npm run dev        # http://127.0.0.1:3000
 ```
 
-Deploy: push to GitHub, import into Vercel (framework auto-detected), add the env vars, deploy.
+## Using it
+
+1. Open Spotify on your computer (mute it if you like). An iPhone can only play one music app at a time, so Spotify must play somewhere else.
+2. On the iPhone, open the site, tap **iPhone Sync**, install the shortcut and run it.
+3. Pick songs anywhere. A song from Search or Recently Played starts Spotify's algorithm from that song; Next is Spotify's next.
+
+Keyboard on the computer: Space = play/pause, Shift+→ / Shift+← = next / previous.
 
 ## Known limits
 
-- Spotify only lets Development Mode apps read the items of playlists the user **owns or collaborates on**. Followed and Spotify-made playlists show a clear message instead.
-- Apple doesn't expose a "has subscription" flag to MusicKit on the web. WaveMatch checks the Apple Music library endpoint (which requires a subscription) and also stops playback with a message if Apple refuses full-length playback.
-- Matching uses the user's Apple Music storefront (country). Tracks missing from that catalog are flagged and skipped automatically.
-- Keyboard: Space = play/pause, Shift+→ / Shift+← = next / previous.
+- Spotify only lets Development Mode apps read playlists the user owns or collaborates on.
+- If Spotify's autoplay is off, Similar Songs queues more songs by the same artist instead.
+- iOS stops long-running shortcuts eventually; an Automation (When Spotify is opened → Run WaveMatch Sync) restarts it.

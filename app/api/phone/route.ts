@@ -15,7 +15,7 @@ const stop = (message: string) => NextResponse.json({ stop: "yes", message });
 
 // Per phone key, while this server instance stays warm: access token, Spotify user id, and
 // when we last told the website this iPhone is connected.
-type Entry = { token?: string; expiresAt?: number; user?: string; seenAt?: number; seenSong?: string; title?: string; artist?: string };
+type Entry = { token?: string; expiresAt?: number; user?: string; seenAt?: number; seenSong?: string; title?: string; artist?: string; playing?: boolean };
 const cache = new Map<string, Entry>();
 
 async function accessToken(id: string, refreshToken: string, force = false): Promise<string> {
@@ -81,6 +81,13 @@ async function poll(req: NextRequest) {
     out = last.startsWith(`${track.id}:`) ? { song: last } : { ...(await phoneSong(track, countryOf(req.headers))) };
   }
 
+  // Spotify was paused or resumed (on any device): do the same in Apple Music.
+  if (res.status === 200 || res.status === 204) {
+    const isPlaying = !!data?.is_playing;
+    // (A new song starts by itself, so "play" is only for resuming the same one.)
+    if (c.playing !== undefined && c.playing !== isPlaying && !picked && (!isPlaying || out.song === last)) out.ctl = isPlaying ? "play" : "pause";
+    c.playing = isPlaying;
+  }
   // Play/Pause pressed on the website.
   const ctl = user ? await takeJSON<Control>(controlKey(user)).catch(() => null) : null;
   if (ctl && Date.now() - ctl.at < 60_000) out.ctl = ctl.action;

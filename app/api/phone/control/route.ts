@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { foreignOrigin } from "@/lib/http";
 import { setJSON, storeConfigured } from "@/lib/store";
 import { controlKey, type Control } from "@/lib/phoneSong";
 import { sessionUserId } from "@/lib/spotifyUser";
@@ -7,6 +8,8 @@ export const dynamic = "force-dynamic";
 
 // Play/Pause on the website: the iPhone shortcut applies it to Apple Music on its next check-in.
 export async function POST(req: NextRequest) {
+  const bad = foreignOrigin(req);
+  if (bad) return bad;
   if (!storeConfigured()) return NextResponse.json({ error: "iPhone sync storage isn't set up." }, { status: 501 });
   const user = await sessionUserId();
   if (!user) return NextResponse.json({ error: "Not signed in." }, { status: 401 });

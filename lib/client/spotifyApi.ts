@@ -97,3 +97,86 @@ export async function ensureIsrc(t: Track): Promise<Track> {
     return t;
   }
 }
+
+/* ───────── Spotify playback (Spotify plays; WaveMatch and the iPhone follow) ───────── */
+
+export type Device = { id: string; name: string; type: string; active: boolean; volume: number | null };
+export type Repeat = "off" | "context" | "track";
+
+export type Playback = {
+  track: Track | null;
+  isPlaying: boolean;
+  progressMs: number;
+  /** When progressMs was read, to move the progress bar between polls. */
+  at: number;
+  device: Device | null;
+  shuffle: boolean;
+  repeat: Repeat;
+};
+
+const toDevice = (d: any): Device => ({
+  id: d.id,
+  name: d.name,
+  type: d.type,
+  active: !!d.is_active,
+  volume: typeof d.volume_percent === "number" ? d.volume_percent : null,
+});
+
+export async function getPlayback(): Promise<Playback> {
+  const d = await get(`me/player`);
+  return {
+    track: toTrack(d?.item),
+    isPlaying: !!d?.is_playing,
+    progressMs: d?.progress_ms ?? 0,
+    at: Date.now(),
+    device: d?.device ? toDevice(d.device) : null,
+    shuffle: !!d?.shuffle_state,
+    repeat: d?.repeat_state === "context" || d?.repeat_state === "track" ? d.repeat_state : "off",
+  };
+}
+
+/** Spotify's Up Next: the queue plus what autoplay (its algorithm) will play after it. */
+export async function getQueue(): Promise<Track[]> {
+  const d = await get(`me/player/queue`);
+  const seen = new Set<string>();
+  // Spotify repeats a short queue to fill the list; show each song once.
+  return (d?.queue || [])
+    .map(toTrack)
+    .filter((t: Track | null): t is Track => !!t && !seen.has(t.id) && !!seen.add(t.id));
+}
+
+/** Every device the listener's Spotify can play on (computer, phone, speakers…). */
+export async function getDevices(): Promise<Device[]> {
+  const d = await get(`me/player/devices`);
+  return (d?.devices || []).filter((x: any) => x?.id && !x.is_restricted).map(toDevice);
+}
+
+export type ControlError = "no_device" | "scope" | "premium" | "failed";
+
+async function post(path: string, body?: unknown): Promise<{ ok: boolean; error?: ControlError; [k: string]: any }> {
+  try {
+    const res = await fetch(path, {
+      method: "POST",
+      headers: body ? { "Content-Type": "application/json" } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const d = await res.json().catch(() => ({}));
+    return res.ok ? { ok: true, ...d } : { ok: false, error: d.error || "failed", ...d };
+  } catch {
+    return { ok: false, error: "failed" };
+  }
+}
+
+export const trackUri = (t: Track) => `spotify:track:${t.id}`;
+
+/** Play on Spotify: a list of songs, or a playlist starting at a song. */
+export const playOnSpotify = (p: { uris: string[] } | { context: string; offset?: string }) => post("/api/spotify/play", p);
+export const spotifyControl = (action: "next" | "previous" | "pause" | "play") => post(`/api/spotify/player/${action}`);
+export const spotifySeek = (ms: number) => post(`/api/spotify/player/seek?ms=${Math.round(ms)}`);
+export const spotifyVolume = (pct: number) => post(`/api/spotify/player/volume?pct=${Math.round(pct)}`);
+export const spotifyShuffle = (on: boolean) => post(`/api/spotify/player/shuffle?state=${on}`);
+export const spotifyRepeat = (state: Repeat) => post(`/api/spotify/player/repeat?state=${state}`);
+/** Move playback to another device, like Spotify's "Connect to a device". */
+export const spotifyTransfer = (deviceId: string) => post(`/api/spotify/player/transfer?device=${encodeURIComponent(deviceId)}`);
+/** Queue songs like the current one (Spotify's own suggestions). */
+export const similarSongs = () => post("/api/spotify/radio");

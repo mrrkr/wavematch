@@ -1,60 +1,100 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import gsap from "gsap";
-import { LibraryView, SearchView } from "./Library";
-import HomeView from "./Home";
-import { LiquidWave, MiniPlayer, NowPlaying } from "./Player";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Art, LibraryView, SearchView, useList, type LibraryPage, type OnPlay } from "./Library";
+import HomeView, { type PhoneState } from "./Home";
+import { DesktopBar, DevicePicker, LiquidWave, MiniPlayer, NowPlaying, NowPlayingPanel, type Controls, type PlayerState } from "./Player";
 import Toasts, { type Toast } from "./Toasts";
-import { HomeIcon, LibraryIcon, PhoneIcon, SearchIcon } from "./Icons";
+import { ClockIcon, HeartIcon, HomeIcon, LibraryIcon, PhoneIcon, SearchIcon } from "./Icons";
 import type { ConnectedUser } from "./Onboarding";
-import type { AppleSong, MatchState, Track } from "@/lib/client/types";
+import type { AppleSong, Playlist, Track } from "@/lib/client/types";
 import { resolveOnApple } from "@/lib/client/match";
-import { SpotifyError, getNowPlaying } from "@/lib/client/spotifyApi";
-import { PlaybackStates, isSubscriptionError } from "@/lib/client/musickit";
+import {
+  SpotifyError,
+  getPlayback,
+  getPlaylists,
+  getQueue,
+  playOnSpotify,
+  similarSongs,
+  spotifyControl,
+  spotifyRepeat,
+  spotifySeek,
+  spotifyShuffle,
+  spotifyTransfer,
+  spotifyVolume,
+  trackUri,
+  type ControlError,
+  type Device,
+  type Playback,
+  type Repeat,
+} from "@/lib/client/spotifyApi";
 
-const MAX_MISSING_STREAK = 8;
-const FOLLOW_INTERVAL_MS = 3000;
-const PHONE_INTERVAL_MS = 8000;
-const FOLLOW_LABEL = "Live from your Spotify";
+// Spotify plays (on the listener's computer, any device really) and its algorithm picks what's
+// next. This screen and the iPhone follow it: every open WaveMatch (computer, iPhone) reads
+// Spotify's state every few seconds, so a change made anywhere shows up everywhere.
+const POLL_MS = 3000;
+const PHONE_MS = 8000;
 
-// `music` is a MusicKit instance, or null in free mode (Apple embed player, no developer key).
-export default function Dashboard({
-  music,
-  user,
-  onSignOut,
-  onPhoneSync,
-}: {
-  music: any | null;
-  user: ConnectedUser;
-  onSignOut: () => void;
-  onPhoneSync: () => void;
-}) {
-  const embed = !music;
-  const [queue, setQueue] = useState<Track[]>([]);
-  const [index, setIndex] = useState(-1);
-  const [source, setSource] = useState("");
-  const [matches, setMatches] = useState<Record<string, MatchState>>({});
+type TabId = "home" | "library" | "search";
+/** What a Spotify poll must show before it replaces what we just did here. */
+type Expect = { id?: string; playing?: boolean; ms?: number; set: number; until: number };
+/** No Spotify device anywhere: songs go straight to the iPhone, without Spotify's picks. */
+type Manual = { tracks: Track[]; index: number; playing: boolean };
+
+const positionOf = (p: Playback, now = Date.now()) => p.progressMs + (p.isPlaying ? now - p.at : 0);
+
+// Polls that only moved the clock forward keep the old object, so nothing re-renders.
+function samePlayback(a: Playback | null, b: Playback): boolean {
+  if (!a) return false;
+  return (
+    a.track?.id === b.track?.id &&
+    a.isPlaying === b.isPlaying &&
+    a.shuffle === b.shuffle &&
+    a.repeat === b.repeat &&
+    a.device?.id === b.device?.id &&
+    a.device?.volume === b.device?.volume &&
+    Math.abs(positionOf(a, b.at) - b.progressMs) < 1500
+  );
+}
+
+function useDesktop() {
+  const query = "(min-width: 1024px)";
+  const [on, setOn] = useState(() => typeof window !== "undefined" && window.matchMedia(query).matches);
+  useEffect(() => {
+    const m = window.matchMedia(query);
+    const f = () => setOn(m.matches);
+    m.addEventListener("change", f);
+    return () => m.removeEventListener("change", f);
+  }, []);
+  return on;
+}
+
+export default function Dashboard({ user, onSignOut, onPhoneSync }: { user: ConnectedUser; onSignOut: () => void; onPhoneSync: () => void }) {
+  const desktop = useDesktop();
+  const [pb, setPb] = useState<Playback | null>(null);
+  const [upNext, setUpNext] = useState<Track[]>([]);
+  const [queueNonce, setQueueNonce] = useState(0);
+  const [manual, setManual] = useState<Manual | null>(null);
   const [song, setSong] = useState<AppleSong | null>(null);
-  const [resolving, setResolving] = useState(false);
-  const [playing, setPlaying] = useState(false);
-  const [time, setTime] = useState({ cur: 0, dur: 0 });
-  const [volume, setVolumeState] = useState<number>(typeof music?.volume === "number" ? music.volume : 1);
-  const [locked, setLocked] = useState<string | null>(null);
+  const [phone, setPhone] = useState<PhoneState>({ connected: false, title: null, artist: null });
+  const [similarBusy, setSimilarBusy] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
-  const [paused, setPaused] = useState(false);
-  const [showEmbed, setShowEmbed] = useState(false);
+  const [tab, setTab] = useState<TabId>("home");
+  const [nowOpen, setNowOpen] = useState(false);
+  const [devicesOpen, setDevicesOpen] = useState(false);
+  const [panel, setPanel] = useState(true);
+  const [libraryRequest, setLibraryRequest] = useState<{ page: LibraryPage; n: number } | null>(null);
 
-  const queueRef = useRef<Track[]>([]);
-  const indexRef = useRef(-1);
-  const token = useRef(0); // increments on every play request; stale async work checks it
-  const switching = useRef(false); // true while we're swapping the MusicKit queue
-  const advancedFor = useRef(-1);
-  const lastTime = useRef({ cur: 0, dur: 0 });
-  const missingStreak = useRef(0);
-  const sourceRef = useRef("");
-  // Set once the iPhone check below exists: sends a song picked here to the iPhone.
-  const toPhone = useRef<(t: Track) => void>(() => {});
+  const pbRef = useRef<Playback | null>(null);
+  pbRef.current = pb;
+  const upNextRef = useRef<Track[]>([]);
+  upNextRef.current = upNext;
+  const manualRef = useRef<Manual | null>(null);
+  manualRef.current = manual;
+  const phoneRef = useRef(false);
+  phoneRef.current = phone.connected;
+  const epoch = useRef(0); // bumped by every action; polls that started before it are stale
+  const expect = useRef<Expect | null>(null);
 
   const toast = useCallback((text: string, tone: Toast["tone"] = "info") => {
     const id = Math.random().toString(36).slice(2);
@@ -62,218 +102,131 @@ export default function Dashboard({
     setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 4500);
   }, []);
 
-  const setMatch = (id: string, s: MatchState) => setMatches((m) => (m[id] === s ? m : { ...m, [id]: s }));
-
-  const prefetch = useCallback(
-    (from: number) => {
-      queueRef.current.slice(from, from + 3).forEach((t) => {
-        resolveOnApple(music, t)
-          .then((s) => setMatch(t.id, s ? "matched" : "missing"))
-          .catch(() => {});
-      });
-    },
-    [music],
-  );
-
-  const playAt = useCallback(
-    async (i: number, auto = false): Promise<void> => {
-      const q = queueRef.current;
-      if (i < 0 || i >= q.length) {
-        // In follow mode the next song comes from Spotify, so there's no "end" to announce.
-        if (auto && sourceRef.current !== FOLLOW_LABEL) toast(`Reached the end of ${source || "the queue"}.`);
-        return;
-      }
-      const my = ++token.current;
-      switching.current = true;
-      indexRef.current = i;
-      setIndex(i);
-      const track = q[i];
-      setResolving(true);
-      setMatch(track.id, "pending");
-
-      let found: AppleSong | null = null;
-      try {
-        found = await resolveOnApple(music, track);
-      } catch {
-        if (my !== token.current) return;
-        switching.current = false;
-        setResolving(false);
-        toast("Couldn't reach Apple Music. Check your connection and try again.", "error");
-        return;
-      }
-      if (my !== token.current) return;
-
-      if (!found) {
-        setMatch(track.id, "missing");
-        setResolving(false);
-        missingStreak.current += 1;
-        if (missingStreak.current >= MAX_MISSING_STREAK) {
-          switching.current = false;
-          missingStreak.current = 0;
-          toast("Several tracks in a row aren't on Apple Music, so playback stopped.", "error");
-          return;
-        }
-        toast(`"${track.name}" by ${track.artists[0]} isn't on Apple Music in your region. Skipping.`, "error");
-        setTimeout(() => my === token.current && playAt(i + 1, true), 1400);
-        return;
-      }
-
-      missingStreak.current = 0;
-      setMatch(track.id, "matched");
-      setSong(found);
-      setPaused(false);
-      bridge(track, found);
-      // Songs picked here (a tap, Next, Previous, Up Next) go to the iPhone too. While following,
-      // the iPhone follows Spotify by itself.
-      if (sourceRef.current !== FOLLOW_LABEL) toPhone.current(track);
-      if (!music) {
-        // Free mode: the embed loads the song; the listener taps Play inside it.
-        switching.current = false;
-        setResolving(false);
-        setPlaying(false);
-        prefetch(i + 1);
-        return;
-      }
-      try {
-        await music.setQueue({ song: found.id, startPlaying: true });
-        if (my === token.current) await music.play().catch(() => {});
-      } catch (e: any) {
-        if (my !== token.current) return;
-        if (isSubscriptionError(e)) {
-          setLocked("Apple Music refused full playback for this account. An active Apple Music subscription is required.");
-        } else {
-          toast(`Apple Music couldn't play "${found.name}". ${e?.message || ""}`.trim(), "error");
-        }
-      } finally {
-        if (my === token.current) {
-          switching.current = false;
-          setResolving(false);
-          advancedFor.current = -1;
-        }
-      }
-      prefetch(i + 1);
-    },
-    [music, prefetch, source, toast],
-  );
-
-  // MusicKit events → UI state, plus auto-advance to the next Spotify track.
-  useEffect(() => {
-    if (!music) return;
-    const onState = ({ state }: { state: number }) => {
-      setPlaying(state === PlaybackStates.playing);
-      const finished = state === PlaybackStates.ended || state === PlaybackStates.completed;
-      const { cur, dur } = lastTime.current;
-      const nearEnd = dur > 0 && cur >= dur - 2.5;
-      if (finished && !switching.current && nearEnd && advancedFor.current !== token.current) {
-        advancedFor.current = token.current;
-        playAt(indexRef.current + 1, true);
-      }
-    };
-    const onTime = () => {
-      const t = { cur: music.currentPlaybackTime || 0, dur: music.currentPlaybackDuration || 0 };
-      lastTime.current = t;
-      setTime(t);
-    };
-    const onVolume = () => setVolumeState(music.volume);
-    const onError = (e: any) => {
-      if (isSubscriptionError(e)) {
-        setLocked("Apple Music refused full playback for this account. An active Apple Music subscription is required.");
-        music.stop?.();
-      } else {
-        toast("Playback error on Apple Music. Skipping to the next track.", "error");
-        playAt(indexRef.current + 1, true);
-      }
-    };
-    music.addEventListener("playbackStateDidChange", onState);
-    music.addEventListener("playbackTimeDidChange", onTime);
-    music.addEventListener("playbackVolumeDidChange", onVolume);
-    music.addEventListener("mediaPlaybackError", onError);
-    return () => {
-      music.removeEventListener("playbackStateDidChange", onState);
-      music.removeEventListener("playbackTimeDidChange", onTime);
-      music.removeEventListener("playbackVolumeDidChange", onVolume);
-      music.removeEventListener("mediaPlaybackError", onError);
-    };
-  }, [music, playAt, toast]);
-
-  // Follow mode: whatever Spotify is playing (on your phone, desktop, anywhere, including
-  // Spotify's own radio and autoplay picks) is matched and played on Apple Music.
-  const [follow, setFollow] = useState(true);
-  const [spotifyNow, setSpotifyNow] = useState<{ name: string; artist: string; isPlaying: boolean } | null>(null);
-  const lastFollowed = useRef<string | null>(null);
-  const followSoon = useRef<() => void>(() => {});
-
-  useEffect(() => {
-    if (!follow) return;
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout>;
-    let busy = false;
-    let soon = false;
-    // After a skip, look at Spotify again right away instead of waiting for the next poll.
-    followSoon.current = () => {
-      if (busy) soon = true;
-      else {
-        clearTimeout(timer);
-        timer = setTimeout(tick, 600);
-      }
-    };
-    const tick = async () => {
-      busy = true;
-      if (document.visibilityState === "visible") {
-        try {
-          const now = await getNowPlaying();
-          if (stopped) return;
-          setSpotifyNow(now.track ? { name: now.track.name, artist: now.track.artists[0] ?? "", isPlaying: now.isPlaying } : null);
-          if (now.track && now.track.id !== lastFollowed.current) {
-            lastFollowed.current = now.track.id;
-            const fromFollow = sourceRef.current === FOLLOW_LABEL;
-            const q = fromFollow ? [...queueRef.current.slice(-49), now.track] : [now.track];
-            queueRef.current = q;
-            setQueue(q);
-            setSource(FOLLOW_LABEL);
-            sourceRef.current = FOLLOW_LABEL;
-            playAt(q.length - 1);
-          }
-        } catch (e) {
-          if (e instanceof SpotifyError && (e.status === 401 || e.status === 403)) {
-            toast("Sign out and connect Spotify again so WaveMatch can see what's playing.", "error");
-            setFollow(false);
-            return;
-          }
-        }
-      }
-      busy = false;
-      if (!stopped) timer = setTimeout(tick, soon ? 600 : FOLLOW_INTERVAL_MS);
-      soon = false;
-    };
-    tick();
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-      followSoon.current = () => {};
-    };
-  }, [follow, playAt, toast]);
-
-  // Next/Previous while following: skip on Spotify itself, and the new song follows here (and to the iPhone).
-  const skipSpotify = useCallback(
-    async (action: "next" | "previous") => {
-      const res = await fetch(`/api/spotify/player/${action}`, { method: "POST" }).catch(() => null);
-      if (res?.ok) return followSoon.current();
-      const d = await res?.json().catch(() => null);
-      if (d?.error === "scope") toast("To skip songs on Spotify, sign out and connect Spotify again (one time).", "error");
-      else if (d?.error === "no_device") toast("Open Spotify on a device and play something first.", "error");
-      else toast("Spotify didn't skip. Try again.", "error");
+  const explain = useCallback(
+    (e?: ControlError) => {
+      if (e === "scope") toast("Sign out and connect Spotify again (one time) so WaveMatch can control your Spotify.", "error");
+      else if (e === "premium") toast("Spotify only lets Premium accounts control playback from other apps.", "error");
+      else if (e === "no_device") toast("Open Spotify on your computer (or any device) first, then try again.", "error");
+      else toast("Spotify didn't respond. Try again.", "error");
     },
     [toast],
   );
 
-  // iPhone sync: is the WaveMatch Sync shortcut running? If so, songs picked here go to it.
-  const [phone, setPhone] = useState<{ connected: boolean; title: string | null; artist: string | null }>({
-    connected: false,
-    title: null,
-    artist: null,
-  });
-  const phoneRef = useRef(false);
+  /* ───────── Spotify state, kept in sync everywhere ───────── */
+
+  const busy = useRef(false);
+  const signedOutWarned = useRef(false);
+  const refresh = useCallback(async () => {
+    if (busy.current) return;
+    busy.current = true;
+    const started = epoch.current;
+    try {
+      const next = await getPlayback();
+      if (started !== epoch.current) return; // something was pressed meanwhile; a fresh read follows
+      const e = expect.current;
+      if (e && Date.now() < e.until) {
+        const stale =
+          (e.id !== undefined && next.track?.id !== e.id) ||
+          (e.playing !== undefined && next.isPlaying !== e.playing) ||
+          (e.ms !== undefined && Math.abs(next.progressMs - (e.ms + Date.now() - e.set)) > 4000);
+        if (stale) return; // Spotify hasn't caught up with the button yet
+      }
+      expect.current = null;
+      setPb((prev) => (samePlayback(prev, next) ? prev : next));
+    } catch (err) {
+      if (err instanceof SpotifyError && err.status === 401 && !signedOutWarned.current) {
+        signedOutWarned.current = true;
+        toast("Spotify signed you out. Sign out here and connect Spotify again.", "error");
+      }
+    } finally {
+      busy.current = false;
+    }
+  }, [toast]);
+
+  // After a button press: look again shortly, and once more when Spotify has surely caught up.
+  const soon = useCallback(() => {
+    setTimeout(refresh, 600);
+    setTimeout(refresh, 1800);
+  }, [refresh]);
+
+  useEffect(() => {
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const loop = async () => {
+      if (document.visibilityState === "visible") await refresh();
+      if (!stopped) timer = setTimeout(loop, POLL_MS);
+    };
+    loop();
+    // Coming back to the app (or the tab) catches up at once, no refresh needed.
+    const wake = () => {
+      if (document.visibilityState !== "visible") return;
+      refresh();
+      setQueueNonce((n) => n + 1);
+    };
+    document.addEventListener("visibilitychange", wake);
+    window.addEventListener("focus", wake);
+    window.addEventListener("online", wake);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", wake);
+      window.removeEventListener("focus", wake);
+      window.removeEventListener("online", wake);
+    };
+  }, [refresh]);
+
+  // Catch the next song the moment this one ends.
+  useEffect(() => {
+    if (!pb?.isPlaying || !pb.track?.durationMs) return;
+    const left = pb.track.durationMs - positionOf(pb);
+    if (left > POLL_MS * 3 || left < -POLL_MS) return;
+    const t = setTimeout(refresh, Math.max(300, left + 500));
+    return () => clearTimeout(t);
+  }, [pb, refresh]);
+
+  // Spotify started playing again: leave iPhone-only mode.
+  useEffect(() => {
+    if (pb?.isPlaying && manualRef.current) setManual(null);
+  }, [pb?.isPlaying]);
+
+  // Spotify's Up Next (its queue, then its autoplay picks).
+  const trackId = pb?.track?.id ?? null;
+  useEffect(() => {
+    if (!trackId || manualRef.current) return;
+    let live = true;
+    const t = setTimeout(() => {
+      getQueue()
+        .then((q) => live && setUpNext(q[0]?.id === trackId ? q.slice(1) : q))
+        .catch(() => {});
+    }, 500);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [trackId, queueNonce]);
+
+  const current = manual ? manual.tracks[manual.index] ?? null : pb?.track ?? null;
+  const playing = manual ? manual.playing : !!pb?.isPlaying;
+
+  // The same song on Apple Music, for "Open in Music".
+  const currentRef = useRef(current);
+  currentRef.current = current;
+  const currentId = current?.id ?? null;
+  useEffect(() => {
+    setSong(null);
+    const t = currentRef.current;
+    if (!t) return;
+    let live = true;
+    resolveOnApple(t)
+      .then((s) => live && setSong(s))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [currentId]);
+
+  /* ───────── iPhone ───────── */
+
   useEffect(() => {
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
@@ -284,13 +237,16 @@ export default function Dashboard({
           .catch(() => null);
         if (stopped) return;
         if (s) {
-          if (s.connected && !phoneRef.current) toast("Your iPhone is connected. Songs you pick here play in Apple Music on it.");
-          phoneRef.current = !!s.connected;
-          setPhone({ connected: !!s.connected, title: s.title ?? null, artist: s.artist ?? null });
+          if (s.connected && !phoneRef.current) toast("Your iPhone is connected. Apple Music on it follows your Spotify.");
+          setPhone((prev) =>
+            prev.connected === !!s.connected && prev.title === (s.title ?? null) && prev.artist === (s.artist ?? null)
+              ? prev
+              : { connected: !!s.connected, title: s.title ?? null, artist: s.artist ?? null },
+          );
           if (s.configured === false) return; // no storage set up: nothing to show
         }
       }
-      if (!stopped) timer = setTimeout(tick, PHONE_INTERVAL_MS);
+      if (!stopped) timer = setTimeout(tick, PHONE_MS);
     };
     tick();
     return () => {
@@ -299,6 +255,9 @@ export default function Dashboard({
     };
   }, [toast]);
 
+  const phoneControl = (action: "pause" | "play") =>
+    fetch("/api/phone/control", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action }) }).catch(() => null);
+
   const sendToPhone = useCallback(
     async (track: Track) => {
       const res = await fetch("/api/phone/send", {
@@ -306,113 +265,309 @@ export default function Dashboard({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ track }),
       }).catch(() => null);
-      if (res?.ok) toast(`Playing "${track.name}" on your iPhone.`);
-      else toast("Couldn't reach your iPhone. Is WaveMatch Sync running?", "error");
+      if (!res?.ok) toast("Couldn't reach your iPhone. Is WaveMatch Sync running?", "error");
     },
     [toast],
   );
 
-  toPhone.current = (t: Track) => {
-    if (phoneRef.current) sendToPhone(t);
+  /* ───────── Actions ───────── */
+
+  // Show a change right away; the next polls confirm it.
+  const optimistic = (patch: Partial<Playback>, e: Omit<Expect, "set" | "until">, ms = 4000) => {
+    epoch.current++;
+    expect.current = { ...e, set: Date.now(), until: Date.now() + ms };
+    setPb((prev) => ({
+      track: null,
+      isPlaying: false,
+      progressMs: 0,
+      device: null,
+      shuffle: false,
+      repeat: "off",
+      ...prev,
+      at: Date.now(),
+      ...(prev && !("progressMs" in patch) ? { progressMs: positionOf(prev) } : {}),
+      ...patch,
+    }));
+  };
+  const settle = (r: { ok: boolean; error?: ControlError }) => {
+    if (!r.ok) {
+      expect.current = null;
+      explain(r.error);
+    }
+    soon();
   };
 
-  const startQueue = useCallback(
-    (tracks: Track[], i: number, label: string) => {
-      if (locked) return;
-      if (follow) {
-        setFollow(false);
-        toast("Stopped following Spotify. Turn it back on in Home.");
+  const startManual = (tracks: Track[], index: number) => {
+    setManual({ tracks, index, playing: true });
+    sendToPhone(tracks[index]);
+  };
+
+  const play: OnPlay = useCallback(
+    async (tracks, i, _label, opts) => {
+      const t = tracks[i];
+      if (!t) return;
+      if (manualRef.current && !pbRef.current?.device) {
+        // Still no Spotify device: keep sending songs to the iPhone.
+        return startManual(tracks, i);
       }
-      sourceRef.current = label;
-      queueRef.current = tracks;
-      setQueue(tracks);
-      setSource(label);
-      missingStreak.current = 0;
-      playAt(i);
+      optimistic({ track: t, isPlaying: true, progressMs: 0 }, { id: t.id });
+      setUpNext(opts?.single ? [] : tracks.slice(i + 1, i + 31));
+      const r = opts?.context
+        ? await playOnSpotify({ context: opts.context, offset: trackUri(t) })
+        : await playOnSpotify({ uris: (opts?.single ? [t] : tracks.slice(i, i + 50)).map(trackUri) });
+      if (r.ok) {
+        setManual(null);
+        if (r.device) toast(`Playing on ${r.device}.`);
+        setQueueNonce((n) => n + 1);
+        return soon();
+      }
+      expect.current = null;
+      if (r.error === "no_device" && phoneRef.current) {
+        startManual(tracks, i);
+        toast("Spotify isn't open anywhere, so this plays on your iPhone without Spotify's picks. Open Spotify on your computer for Next and Similar Songs.");
+        return;
+      }
+      explain(r.error);
+      soon();
     },
-    [locked, playAt, follow, toast],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [explain, soon, toast, sendToPhone],
   );
 
-  // Free mode has no player to pause here, so Play/Pause acts on Spotify (when following) and the iPhone.
-  const remoteToggle = async () => {
-    const action = paused ? "play" : "pause";
-    if (!follow && !phoneRef.current) {
-      setShowEmbed(true);
-      toast("Use the Apple Music player below to play or pause on this device.");
-      return;
-    }
-    setPaused(!paused);
-    const calls: Promise<Response | null>[] = [];
-    if (follow) calls.push(fetch(`/api/spotify/player/${action}`, { method: "POST" }).catch(() => null));
-    if (phoneRef.current)
-      calls.push(
-        fetch("/api/phone/control", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action }),
-        }).catch(() => null),
-      );
-    const results = await Promise.all(calls);
-    if (results.some((r) => !r?.ok)) {
-      const d = await results.find((r) => r && !r.ok)?.json().catch(() => null);
-      toast(d?.error === "scope" ? "Sign out and connect Spotify again (one time) to control Spotify from here." : `Couldn't ${action} everywhere. Try again.`, "error");
-    }
+  const step = (by: number) => {
+    const m = manualRef.current!;
+    const index = m.index + by;
+    if (index < 0 || index >= m.tracks.length) return;
+    startManual(m.tracks, index);
   };
 
-  const controls = {
-    toggle: () => {
-      if (!music) return void remoteToggle();
-      if (locked) return;
-      if (playing) music.pause();
-      else if (song) music.play();
-      else if (queueRef.current.length) playAt(Math.max(indexRef.current, 0));
+  const seekTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const impl = {
+    toggle() {
+      const m = manualRef.current;
+      if (m) {
+        setManual({ ...m, playing: !m.playing });
+        phoneControl(m.playing ? "pause" : "play");
+        return;
+      }
+      const cur = pbRef.current;
+      if (!cur?.track) return;
+      const action = cur.isPlaying ? "pause" : "play";
+      optimistic({ isPlaying: !cur.isPlaying }, { playing: !cur.isPlaying }, 3500);
+      spotifyControl(action).then(settle);
+      // The iPhone also follows Spotify's pause by itself; this makes it immediate.
+      if (phoneRef.current) phoneControl(action);
     },
-    next: () => (follow ? skipSpotify("next") : playAt(indexRef.current + 1)),
-    prev: () => {
-      if (follow) skipSpotify("previous");
-      else if (music && lastTime.current.cur > 3) music.seekToTime(0);
-      else playAt(indexRef.current - 1);
+    next() {
+      if (manualRef.current) return step(1);
+      const after = upNextRef.current[0];
+      if (after) {
+        optimistic({ track: after, isPlaying: true, progressMs: 0 }, { id: after.id });
+        setUpNext((u) => u.slice(1));
+      } else epoch.current++;
+      spotifyControl("next").then(settle);
     },
-    seek: (s: number) => music?.seekToTime(s),
-    volume: (v: number) => {
-      if (music) music.volume = v;
-      setVolumeState(v);
+    prev() {
+      if (manualRef.current) return step(-1);
+      epoch.current++;
+      expect.current = null;
+      spotifyControl("previous").then(settle);
     },
-    jump: (i: number) => playAt(i),
+    seek(ms: number) {
+      if (manualRef.current || !pbRef.current?.track) return;
+      optimistic({ progressMs: ms }, { ms }, 2500);
+      clearTimeout(seekTimer.current);
+      seekTimer.current = setTimeout(() => spotifySeek(ms).then(settle), 200);
+    },
+    jump(i: number) {
+      const m = manualRef.current;
+      if (m) return startManual(m.tracks, m.index + 1 + i);
+      const list = upNextRef.current;
+      const t = list[i];
+      if (!t) return;
+      optimistic({ track: t, isPlaying: true, progressMs: 0 }, { id: t.id });
+      setUpNext(list.slice(i + 1));
+      playOnSpotify({ uris: list.slice(i, i + 50).map(trackUri) }).then((r) => {
+        settle(r);
+        setQueueNonce((n) => n + 1);
+      });
+    },
+    async similar() {
+      if (!pbRef.current?.track) return;
+      setSimilarBusy(true);
+      epoch.current++;
+      const r = await similarSongs();
+      setSimilarBusy(false);
+      if (r.ok) {
+        toast(
+          r.count
+            ? r.source === "artist"
+              ? `Added ${r.count} more songs by this artist to Up Next.`
+              : `Spotify lined up ${r.count} songs like this in Up Next.`
+            : "Spotify has no suggestions for this song yet.",
+        );
+        setQueueNonce((n) => n + 1);
+      } else if ((r.error as string) === "nothing_playing") toast("Play a song on Spotify first.");
+      else explain(r.error);
+      soon();
+    },
+    shuffle() {
+      const cur = pbRef.current;
+      if (!cur?.track) return;
+      optimistic({ shuffle: !cur.shuffle }, {}, 2500);
+      spotifyShuffle(!cur.shuffle).then((r) => {
+        settle(r);
+        setTimeout(() => setQueueNonce((n) => n + 1), 600);
+      });
+    },
+    repeat() {
+      const cur = pbRef.current;
+      if (!cur?.track) return;
+      const next: Repeat = cur.repeat === "off" ? "context" : cur.repeat === "context" ? "track" : "off";
+      optimistic({ repeat: next }, {}, 2500);
+      spotifyRepeat(next).then(settle);
+    },
+    volume(pct: number) {
+      const cur = pbRef.current;
+      if (!cur?.device) return;
+      optimistic({ device: { ...cur.device, volume: pct } }, {}, 2500);
+      spotifyVolume(pct).then((r) => {
+        if (!r.ok) toast("Spotify can't change the volume on this device.", "error");
+        soon();
+      });
+    },
+    transfer(d: Device) {
+      optimistic({ device: { ...d, active: true } }, {}, 3000);
+      spotifyTransfer(d.id).then((r) => {
+        if (r.ok) toast(`Spotify is now playing on ${d.name}.`);
+        settle(r);
+      });
+    },
   };
+  const implRef = useRef(impl);
+  implRef.current = impl;
 
-  // Space = play/pause, Shift+→/← = next/prev
+  // Stable for the memoized player bars; always runs the latest version.
+  const c: Controls = useMemo(
+    () => ({
+      toggle: () => implRef.current.toggle(),
+      next: () => implRef.current.next(),
+      prev: () => implRef.current.prev(),
+      seek: (ms) => implRef.current.seek(ms),
+      jump: (i) => implRef.current.jump(i),
+      similar: () => implRef.current.similar(),
+      shuffle: () => implRef.current.shuffle(),
+      repeat: () => implRef.current.repeat(),
+      volume: (pct) => implRef.current.volume(pct),
+      transfer: (d) => implRef.current.transfer(d),
+      devices: () => setDevicesOpen(true),
+      similarBusy,
+    }),
+    [similarBusy],
+  );
+
+  // Space = play/pause, Shift+→/← = next/previous (computer).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement)?.closest("input, textarea")) return;
+      if ((e.target as HTMLElement)?.closest("input, textarea, button, a")) return;
       if (e.code === "Space") {
         e.preventDefault();
-        controls.toggle();
-      } else if (e.shiftKey && e.key === "ArrowRight") controls.next();
-      else if (e.shiftKey && e.key === "ArrowLeft") controls.prev();
+        c.toggle();
+      } else if (e.shiftKey && e.key === "ArrowRight") c.next();
+      else if (e.shiftKey && e.key === "ArrowLeft") c.prev();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  });
+  }, [c]);
 
-  const current = index >= 0 ? queue[index] : null;
+  const p: PlayerState = useMemo(
+    () => ({
+      track: current,
+      song,
+      resolving: false,
+      playing,
+      live: playing,
+      progressMs: manual ? 0 : pb?.progressMs ?? 0,
+      at: manual ? Date.now() : pb?.at ?? Date.now(),
+      upNext: manual ? manual.tracks.slice(manual.index + 1, manual.index + 31) : upNext,
+      device: pb?.device ?? null,
+      shuffle: !!pb?.shuffle,
+      repeat: pb?.repeat ?? "off",
+      phoneConnected: phone.connected,
+      manual: !!manual,
+    }),
+    [current, song, playing, manual, pb, upNext, phone.connected],
+  );
+
+  const row = useMemo(() => ({ currentId, playing }), [currentId, playing]);
+  const openLibrary = useCallback((page: LibraryPage) => {
+    setTab("library");
+    setLibraryRequest((r) => ({ page, n: (r?.n ?? 0) + 1 }));
+  }, []);
+  const openDevices = useCallback(() => setDevicesOpen(true), []);
+  const closeDevices = useCallback(() => setDevicesOpen(false), []);
+  const closeNow = useCallback(() => setNowOpen(false), []);
+  const togglePanel = useCallback(() => setPanel((v) => !v), []);
+
+  const account = <Account user={user} onPhoneSync={onPhoneSync} onSignOut={onSignOut} />;
+
+  return (
+    <div className="fixed inset-0 flex flex-col bg-black lg:gap-2 lg:p-2">
+      <div className="flex min-h-0 flex-1 lg:gap-2">
+        {desktop && <Sidebar tab={tab} onTab={setTab} onOpen={openLibrary} phone={phone} onPhoneSync={onPhoneSync} />}
+
+        <div className="relative min-w-0 flex-1 overflow-hidden lg:rounded-lg lg:bg-[#121212]">
+          <LiquidWave active={p.live} className="pointer-events-none absolute inset-x-0 bottom-0 h-[34vh] opacity-40 lg:h-[45%] lg:opacity-25" />
+          {(["home", "library", "search"] as const).map((id) => (
+            <main
+              key={id}
+              hidden={tab !== id}
+              className="safe-x scroll-soft relative h-full overflow-y-auto overflow-x-hidden overscroll-contain pb-[calc(env(safe-area-inset-bottom)+10rem)] lg:px-4 lg:pb-12"
+            >
+              <div className="mx-auto max-w-3xl lg:max-w-6xl">
+                {id === "home" && (
+                  <HomeView onPlay={play} row={row} device={p.device} onDevices={openDevices} phone={phone} onPhoneSync={onPhoneSync} account={account} />
+                )}
+                {id === "library" && <LibraryView onPlay={play} row={row} openRequest={libraryRequest} />}
+                {id === "search" && <SearchView onPlay={play} row={row} />}
+              </div>
+            </main>
+          ))}
+        </div>
+
+        {desktop && panel && (
+          <aside className="w-[300px] shrink-0 xl:w-[340px]">
+            <NowPlayingPanel p={p} c={c} />
+          </aside>
+        )}
+      </div>
+
+      {desktop ? (
+        <DesktopBar p={p} c={c} panel={panel} onPanel={togglePanel} />
+      ) : (
+        <>
+          {/* Floating bottom bar: MiniPlayer above the tab bar, like Music. */}
+          <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 bg-gradient-to-t from-black via-black/70 to-transparent pb-[max(.5rem,env(safe-area-inset-bottom))] pt-8">
+            <div className="safe-x pointer-events-auto mx-auto max-w-xl space-y-2">
+              <MiniPlayer p={p} c={c} onOpen={() => setNowOpen(true)} />
+              <TabBar tab={tab} onTab={setTab} />
+            </div>
+          </div>
+          <NowPlaying p={p} c={c} open={nowOpen} onClose={closeNow} />
+        </>
+      )}
+
+      <DevicePicker p={p} c={c} open={devicesOpen} onClose={closeDevices} />
+      <Toasts toasts={toasts} />
+    </div>
+  );
+}
+
+/* ───────── Account menu ───────── */
+
+function Account({ user, onPhoneSync, onSignOut }: { user: ConnectedUser; onPhoneSync: () => void; onSignOut: () => void }) {
   const [menu, setMenu] = useState(false);
-  const [tab, setTab] = useState<TabId>("home");
-  const [nowOpen, setNowOpen] = useState(false);
-  const row = { currentId: current?.id ?? null, matches, playing: embed ? !paused : playing };
-  const play = (tracks: Track[], i: number, label: string) => {
-    startQueue(tracks, i, label);
-  };
-  // Something is audibly playing: Apple Music here, or the Spotify song being followed, or the iPhone.
-  const live = !paused && (playing || (follow && !!spotifyNow?.isPlaying) || (phone.connected && !!phone.title));
-  // In free mode "playing" means: not paused from here.
-  const shownPlaying = embed ? !!current && !paused : playing;
-  const player = {
-    track: current, song, source, resolving, playing: shownPlaying, time, volume, locked, queue, index, matches, controls, embed, follow, live,
-    showEmbed, onShowEmbed: () => setShowEmbed((v) => !v), phoneConnected: phone.connected,
-  };
-
-  const account = (
+  return (
     <div className="relative">
       <button onClick={() => setMenu((m) => !m)} className="mb-1 rounded-full active:opacity-60" aria-label="Account" aria-expanded={menu}>
         {user.image ? (
@@ -442,53 +597,9 @@ export default function Dashboard({
       )}
     </div>
   );
-
-  return (
-    <div className="fixed inset-0 overflow-hidden bg-black">
-      <LiquidWave active={live} className="pointer-events-none fixed inset-x-0 bottom-0 h-[34vh] opacity-40" />
-      {(["home", "library", "search"] as const).map((id) => (
-        <main
-          key={id}
-          hidden={tab !== id}
-          className="safe-x h-full overflow-y-auto overflow-x-hidden overscroll-contain pb-[calc(env(safe-area-inset-bottom)+10rem)]"
-        >
-          <div className="mx-auto max-w-3xl">
-            {id === "home" && (
-              <HomeView
-                onPlay={play}
-                row={row}
-                follow={follow}
-                onFollow={(on) => {
-                  lastFollowed.current = null;
-                  setFollow(on);
-                }}
-                spotifyNow={spotifyNow}
-                phone={phone}
-                onPhoneSync={onPhoneSync}
-                account={account}
-              />
-            )}
-            {id === "library" && <LibraryView onPlay={play} row={row} />}
-            {id === "search" && <SearchView onPlay={play} row={row} active={tab === "search"} />}
-          </div>
-        </main>
-      ))}
-
-      {/* Floating bottom bar: MiniPlayer above the tab bar, like Music. */}
-      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 bg-gradient-to-t from-black via-black/70 to-transparent pb-[max(.5rem,env(safe-area-inset-bottom))] pt-8">
-        <div className="safe-x pointer-events-auto mx-auto max-w-xl space-y-2">
-          <MiniPlayer p={player} onOpen={() => setNowOpen(true)} />
-          <TabBar tab={tab} onTab={setTab} />
-        </div>
-      </div>
-
-      <NowPlaying p={player} open={nowOpen} onClose={() => setNowOpen(false)} />
-      <Toasts toasts={toasts} />
-    </div>
-  );
 }
 
-type TabId = "home" | "library" | "search";
+/* ───────── Phone: tab bar ───────── */
 
 function TabBar({ tab, onTab }: { tab: TabId; onTab: (t: TabId) => void }) {
   const item = (id: TabId, label: string, Icon: (p: { className?: string }) => React.ReactElement) => (
@@ -523,57 +634,91 @@ function TabBar({ tab, onTab }: { tab: TabId; onTab: (t: TabId) => void }) {
   );
 }
 
-/** The "bridge": the Spotify artwork flies across into the Apple Music player. */
-function bridge(track: Track, song: AppleSong) {
-  // Fly to whichever artwork is on screen: Now Playing if it's open, otherwise the MiniPlayer.
-  const target = ["wm-now-art", "wm-mini-art"]
-    .map((id) => document.getElementById(id))
-    .find((el) => {
-      const r = el?.getBoundingClientRect();
-      return r && r.height > 0 && r.top < window.innerHeight && r.bottom > 0;
-    });
-  if (!target) return;
-  const from = Array.from(document.querySelectorAll<HTMLElement>(`[data-track-art="${track.id}"]`)).find(
-    (el) => el.getBoundingClientRect().height > 0,
+/* ───────── Computer: sidebar, like Spotify desktop ───────── */
+
+const Sidebar = memo(function Sidebar({
+  tab,
+  onTab,
+  onOpen,
+  phone,
+  onPhoneSync,
+}: {
+  tab: TabId;
+  onTab: (t: TabId) => void;
+  onOpen: (page: LibraryPage) => void;
+  phone: PhoneState;
+  onPhoneSync: () => void;
+}) {
+  const [playlists] = useList<Playlist>((o) => getPlaylists(o), "sidebar-playlists");
+  const nav = (id: TabId, label: string, Icon: (p: { className?: string }) => React.ReactElement) => (
+    <button
+      onClick={() => onTab(id)}
+      aria-current={tab === id ? "page" : undefined}
+      className={`flex w-full items-center gap-4 rounded-md px-3 py-2.5 text-[15px] font-bold transition-colors ${tab === id ? "text-white" : "text-label2 hover:text-white"}`}
+    >
+      <Icon className="h-6 w-6" />
+      {label}
+    </button>
   );
-  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const art = track.artwork || song.artwork;
-
-  if (!from || !art || reduce) {
-    gsap.fromTo(target, { scale: 0.94, opacity: 0.2 }, { scale: 1, opacity: 1, duration: 0.6, ease: "expo.out" });
-    return;
-  }
-
-  const a = from.getBoundingClientRect();
-  const b = target.getBoundingClientRect();
-  const ghost = document.createElement("img");
-  ghost.src = art;
-  Object.assign(ghost.style, {
-    position: "fixed",
-    left: `${a.left}px`,
-    top: `${a.top}px`,
-    width: `${a.width}px`,
-    height: `${a.height}px`,
-    borderRadius: "10px",
-    objectFit: "cover",
-    zIndex: "60",
-    pointerEvents: "none",
-    boxShadow: "0 0 0 1px rgba(255,255,255,.2), 0 0 40px rgba(30,215,96,.6)",
-  });
-  document.body.appendChild(ghost);
-
-  gsap.set(target, { opacity: 0.15 });
-  const tl = gsap.timeline({ onComplete: () => ghost.remove() });
-  tl.to(ghost, {
-    left: b.left,
-    top: b.top,
-    width: b.width,
-    height: b.height,
-    borderRadius: 10,
-    boxShadow: "0 0 0 1px rgba(255,255,255,.2), 0 20px 50px rgba(250,45,72,.45)",
-    duration: 0.95,
-    ease: "expo.inOut",
-  })
-    .to(target, { opacity: 1, duration: 0.25 }, "-=0.15")
-    .to(ghost, { opacity: 0, duration: 0.25 }, "<");
-}
+  const entry = (key: string, onClick: () => void, art: React.ReactNode, title: string, sub: string) => (
+    <li key={key}>
+      <button onClick={onClick} className="flex w-full items-center gap-3 rounded-md p-2 text-left transition-colors hover:bg-white/[0.07] active:bg-white/10">
+        {art}
+        <span className="min-w-0">
+          <span className="block truncate text-[15px]">{title}</span>
+          <span className="block truncate text-[13px] text-label2">{sub}</span>
+        </span>
+      </button>
+    </li>
+  );
+  return (
+    <nav className="flex w-[260px] shrink-0 flex-col gap-2 xl:w-[300px]" aria-label="Sections">
+      <div className="rounded-lg bg-[#121212] p-2">
+        {nav("home", "Home", HomeIcon)}
+        {nav("search", "Search", SearchIcon)}
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col rounded-lg bg-[#121212]">
+        <button
+          onClick={() => onTab("library")}
+          className={`flex items-center gap-3 px-5 pb-2 pt-4 text-[15px] font-bold transition-colors ${tab === "library" ? "text-white" : "text-label2 hover:text-white"}`}
+        >
+          <LibraryIcon className="h-6 w-6" /> Your Library
+        </button>
+        <ul className="scroll-soft min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+          {entry(
+            "liked",
+            () => onOpen("liked"),
+            <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-md bg-gradient-to-br from-[#450af5] to-[#c4efd9]">
+              <HeartIcon className="h-5 w-5" />
+            </span>,
+            "Liked Songs",
+            "Playlist",
+          )}
+          {entry(
+            "recent",
+            () => onOpen("recent"),
+            <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-md bg-surface2">
+              <ClockIcon className="h-5 w-5 text-label2" />
+            </span>,
+            "Recently Played",
+            "From your Spotify",
+          )}
+          {playlists.items.map((pl) => entry(pl.id, () => onOpen(pl), <Art src={pl.image} className="h-12 w-12 shrink-0 rounded-md" />, pl.name, `Playlist · ${pl.owner}`))}
+          {playlists.next !== null && playlists.items.length > 0 &&
+            entry("all", () => onOpen("playlists"), <span className="h-12 w-12 shrink-0" />, "Show all playlists", "")}
+        </ul>
+      </div>
+      <button onClick={onPhoneSync} className="flex items-center gap-3 rounded-lg bg-[#121212] p-3 text-left transition-colors hover:bg-[#1a1a1a]">
+        <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${phone.connected ? "bg-apple" : "bg-surface2"}`}>
+          <PhoneIcon className="h-5 w-5" />
+        </span>
+        <span className="min-w-0">
+          <span className="block text-[14px] font-semibold">{phone.connected ? "iPhone Connected" : "iPhone Sync"}</span>
+          <span className="block truncate text-[12px] text-label2">
+            {phone.connected ? (phone.title ? `Apple Music: ${phone.title}` : "Apple Music follows Spotify") : "Set up Apple Music on iPhone"}
+          </span>
+        </span>
+      </button>
+    </nav>
+  );
+});

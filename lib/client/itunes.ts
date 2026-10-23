@@ -29,11 +29,6 @@ export async function searchItunes(term: string, limit = 10, country = storefron
     }));
 }
 
-export function embedUrl(songId: string): string {
-  return `https://embed.music.apple.com/${storefront()}/song/${songId}`;
-}
-
-/** On iPhone/iPad/Mac (and Android with Apple Music installed) this opens the song in the Apple Music app. */
 export function appleMusicUrl(songId: string): string {
   return `https://music.apple.com/${storefront()}/song/${songId}`;
 }
