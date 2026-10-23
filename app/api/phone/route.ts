@@ -6,7 +6,7 @@ import { guestUser, validGuestId } from "@/lib/guest";
 import { guestCode } from "@/lib/guestCode";
 import { normalize } from "@/lib/matchCore";
 import { getManyJSON, setJSON, takeJSON } from "@/lib/store";
-import { bumpKey, controlKey, type Control, commandKey, countryOf, phoneSong, presenceKey, trackFromSpotify, type Command, type Presence } from "@/lib/phoneSong";
+import { bumpKey, controlKey, type Control, type PhoneSong, commandKey, countryOf, phoneSong, presenceKey, trackFromSpotify, type Command, type Presence } from "@/lib/phoneSong";
 
 export const dynamic = "force-dynamic";
 
@@ -31,6 +31,9 @@ type Entry = {
   playing?: boolean;
   /** Spotify's last answer, reused until nextAt. */
   snap?: Snap;
+  /** What Spotify plays after `forTrack` (its queue, then autoplay), matched to Apple Music. */
+  up?: { forTrack: string; trackId: string; song: PhoneSong } | null;
+  upFor?: string;
 };
 const cache = new Map<string, Entry>();
 
@@ -53,12 +56,12 @@ export async function GET(req: NextRequest) {
 }
 
 async function poll(req: NextRequest) {
+  // The title Apple Music is playing right now (to notice when it moved on to the queued song).
+  const playingTitle = (req.headers.get("x-wavematch-now") || "").trim().slice(0, 300);
   const bearer = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "").trim();
   // The iPhone's name, e.g. "Rohit's iPhone 15 Pro Max", shown on the website.
   const device = (req.headers.get("x-wavematch-device") || "").replace(/[\u0000-\u001f]/g, "").trim().slice(0, 60) || null;
   const guest = readGuestPhoneKey(bearer);
-  // The title Apple Music is playing right now (to notice when it moved on to the queued song).
-  const playingTitle = (req.headers.get("x-wavematch-now") || "").trim().slice(0, 300);
   if (guest) return guestPoll(guest, req.headers.get("x-wavematch-last") || "", device, playingTitle);
   const refreshToken = readPhoneKey(bearer);
   if (!refreshToken) return stop("This shortcut isn't linked. Open WaveMatch on your iPhone, tap the phone button and install it again.");
@@ -128,8 +131,29 @@ async function poll(req: NextRequest) {
   if (picked) {
     out = last === picked.song ? { song: picked.song } : { ...picked, spotifyId: "", at: "" };
   } else if (track) {
-    // Same track as last time: skip the Apple lookup.
-    out = last.startsWith(`${track.id}:`) ? { song: last } : { ...(await phoneSong(track, countryOf(req.headers))) };
+    // Same track as last time: skip the Apple lookup. The song queued last time is already matched.
+    if (last.startsWith(`${track.id}:`)) out = { song: last };
+    else {
+      const song = c.up?.trackId === track.id ? c.up.song : await phoneSong(track, countryOf(req.headers));
+      out = { ...song };
+      // Apple Music already moved on to it by itself (we queued it): don't start it again.
+      if (sameTitle(playingTitle, song.apple_title)) out.already = "yes";
+    }
+
+    // Spotify's next song goes in Apple Music's Up Next, so when this one ends Apple Music plays
+    // Spotify's pick, not its own autoplay. Looked up once per song.
+    if (c.upFor !== track.id) {
+      c.upFor = track.id;
+      c.up = null;
+      try {
+        const q = await call("me/player/queue");
+        const next = q.ok ? trackFromSpotify((await q.json().catch(() => null))?.queue?.[0]) : null;
+        if (next && next.id !== track.id) c.up = { forTrack: track.id, trackId: next.id, song: await phoneSong(next, countryOf(req.headers)) };
+      } catch {
+        // No Up Next this time; Apple Music's autoplay fills the gap until Spotify moves on.
+      }
+    }
+    if (c.up?.forTrack === track.id) Object.assign(out, { up: c.up.song.song, upQuery: c.up.song.query });
   }
 
   // Spotify was paused or resumed (on any device): do the same in Apple Music.
