@@ -39,6 +39,12 @@ export function redirectUri(requestOrigin?: string): string {
   return process.env.SPOTIFY_REDIRECT_URI?.trim().replace(/\/+$/, "") || `${appUrl(requestOrigin)}/callback`;
 }
 
+// The Spotify app people sign in to. Sign-in uses PKCE, which needs no client secret, so this
+// public id is all it takes; SPOTIFY_USER_CLIENT_ID overrides it. It's the app in Rick's own
+// developer dashboard (where User Management lists who may sign in). SPOTIFY_CLIENT_ID and
+// SPOTIFY_CLIENT_SECRET are only used for guest catalog search (Client Credentials).
+export const USER_CLIENT_ID = process.env.SPOTIFY_USER_CLIENT_ID?.trim() || "416743c30994400cbb308c2ce5b10027";
+
 type TokenResponse = {
   access_token: string;
   refresh_token?: string;
@@ -46,11 +52,12 @@ type TokenResponse = {
   scope?: string;
 };
 
-// The website uses Authorization Code with PKCE, so it needs no client secret. The iPhone
-// shortcut uses the classic flow with SPOTIFY_CLIENT_SECRET instead: PKCE refresh tokens are
-// single-use, while classic ones stay valid, so the shortcut can keep one key forever.
+// Sign-ins (website and iPhone) use Authorization Code with PKCE under USER_CLIENT_ID, so they
+// need no client secret. Spotify may hand back a new refresh token on each refresh; the iPhone
+// keeps its latest one in storage (see app/api/phone/route.ts). Only guest catalog search uses
+// the client secret (`withSecret`), with SPOTIFY_CLIENT_ID.
 async function tokenRequest(body: Record<string, string>, withSecret = false): Promise<TokenResponse> {
-  const id = env("SPOTIFY_CLIENT_ID");
+  const id = withSecret ? env("SPOTIFY_CLIENT_ID") : USER_CLIENT_ID;
   const headers: Record<string, string> = { "Content-Type": "application/x-www-form-urlencoded" };
   if (withSecret) headers.Authorization = `Basic ${Buffer.from(`${id}:${env("SPOTIFY_CLIENT_SECRET")}`).toString("base64")}`;
   const res = await fetch(`${ACCOUNTS}/api/token`, {
@@ -63,10 +70,9 @@ async function tokenRequest(body: Record<string, string>, withSecret = false): P
   return res.json();
 }
 
-export async function exchangeCode(code: string, verifier: string | null, requestOrigin?: string): Promise<SpotifySession> {
-  const body: Record<string, string> = { grant_type: "authorization_code", code, redirect_uri: redirectUri(requestOrigin) };
-  if (verifier) body.code_verifier = verifier;
-  const t = await tokenRequest(body, !verifier);
+export async function exchangeCode(code: string, verifier: string, requestOrigin?: string): Promise<SpotifySession> {
+  const body: Record<string, string> = { grant_type: "authorization_code", code, redirect_uri: redirectUri(requestOrigin), code_verifier: verifier };
+  const t = await tokenRequest(body);
   return {
     accessToken: t.access_token,
     refreshToken: t.refresh_token!,
@@ -75,8 +81,8 @@ export async function exchangeCode(code: string, verifier: string | null, reques
   };
 }
 
-export async function refresh(session: SpotifySession, withSecret = false): Promise<SpotifySession> {
-  const t = await tokenRequest({ grant_type: "refresh_token", refresh_token: session.refreshToken }, withSecret);
+export async function refresh(session: SpotifySession): Promise<SpotifySession> {
+  const t = await tokenRequest({ grant_type: "refresh_token", refresh_token: session.refreshToken });
   return {
     accessToken: t.access_token,
     // Spotify may rotate the refresh token; keep the old one if it doesn't.

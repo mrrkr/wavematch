@@ -18,12 +18,12 @@ export async function GET(req: NextRequest) {
   const state = searchParams.get("state");
   const forPhone = req.cookies.get(PURPOSE_COOKIE)?.value === "phone";
   const verifier = req.cookies.get(VERIFIER_COOKIE)?.value;
-  if (!code || !state || (!verifier && !forPhone) || state !== req.cookies.get(STATE_COOKIE)?.value) {
+  if (!code || !state || !verifier || state !== req.cookies.get(STATE_COOKIE)?.value) {
     return back("?error=state_mismatch");
   }
 
   try {
-    const session = await exchangeCode(code, forPhone ? null : verifier!, origin);
+    const session = await exchangeCode(code, verifier, origin);
     const res = back(forPhone ? "?phone=ready" : "");
     if (forPhone) {
       // Picked up once by /api/phone/key, which hands it to the page to copy for the shortcut.

@@ -1,11 +1,11 @@
 import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { API, limitedFor, noteLimit, refresh } from "@/lib/spotify";
-import { readGuestPhoneKey, readPhoneKey } from "@/lib/phone";
+import { phoneKey, readGuestPhoneKey, readPhoneKey } from "@/lib/phone";
 import { guestUser, validGuestId } from "@/lib/guest";
 import { guestCode } from "@/lib/guestCode";
 import { normalize } from "@/lib/matchCore";
-import { getManyJSON, setJSON, takeJSON } from "@/lib/store";
+import { getJSON, getManyJSON, setJSON, takeJSON } from "@/lib/store";
 import { bumpKey, controlKey, type Control, type PhoneSong, commandKey, countryOf, phoneSong, presenceKey, trackFromSpotify, type Command, type Presence } from "@/lib/phoneSong";
 
 export const dynamic = "force-dynamic";
@@ -41,11 +41,28 @@ type Entry = {
 };
 const cache = new Map<string, Entry>();
 
-async function accessToken(id: string, refreshToken: string, force = false): Promise<string> {
+// Spotify may send a new refresh token with each refresh (PKCE sign-in) and retire the old one,
+// so the newest one is kept in storage, encrypted like the phone key, shared by all servers.
+const tokenKey = (id: string) => `wm:rt:${id}`;
+const latestToken = async (id: string) => readPhoneKey((await getJSON<string>(tokenKey(id)).catch(() => null)) || "");
+
+async function accessToken(id: string, keyToken: string, force = false): Promise<string> {
   const c = cache.get(id) ?? {};
+  cache.set(id, c);
   if (c.token && !force && (c.expiresAt ?? 0) - Date.now() > 60_000) return c.token;
-  const s = await refresh({ accessToken: "", refreshToken, expiresAt: 0 }, true);
-  cache.set(id, { ...c, token: s.accessToken, expiresAt: s.expiresAt });
+  const used = (await latestToken(id)) || keyToken;
+  const renew = (refreshToken: string) => refresh({ accessToken: "", refreshToken, expiresAt: 0 });
+  let s;
+  try {
+    s = await renew(used);
+  } catch (e) {
+    // Another server may have just swapped it for a newer one.
+    const newer = await latestToken(id);
+    if (!newer || newer === used) throw e;
+    s = await renew(newer);
+  }
+  if (s.refreshToken !== used) await setJSON(tokenKey(id), phoneKey(s.refreshToken), 180 * 24 * 60 * 60).catch(() => {});
+  Object.assign(c, { token: s.accessToken, expiresAt: s.expiresAt });
   return s.accessToken;
 }
 
