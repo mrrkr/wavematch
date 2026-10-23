@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import gsap from "gsap";
 import { LibraryView, SearchView } from "./Library";
 import HomeView from "./Home";
-import { Equalizer, MiniPlayer, NowPlaying } from "./Player";
+import { LiquidWave, MiniPlayer, NowPlaying } from "./Player";
 import Toasts, { type Toast } from "./Toasts";
 import { HomeIcon, LibraryIcon, PhoneIcon, SearchIcon } from "./Icons";
 import type { ConnectedUser } from "./Onboarding";
@@ -42,6 +42,8 @@ export default function Dashboard({
   const [volume, setVolumeState] = useState<number>(typeof music?.volume === "number" ? music.volume : 1);
   const [locked, setLocked] = useState<string | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
+  const [paused, setPaused] = useState(false);
+  const [showEmbed, setShowEmbed] = useState(false);
 
   const queueRef = useRef<Track[]>([]);
   const indexRef = useRef(-1);
@@ -51,6 +53,8 @@ export default function Dashboard({
   const lastTime = useRef({ cur: 0, dur: 0 });
   const missingStreak = useRef(0);
   const sourceRef = useRef("");
+  // Set once the iPhone check below exists: sends a song picked here to the iPhone.
+  const toPhone = useRef<(t: Track) => void>(() => {});
 
   const toast = useCallback((text: string, tone: Toast["tone"] = "info") => {
     const id = Math.random().toString(36).slice(2);
@@ -117,7 +121,11 @@ export default function Dashboard({
       missingStreak.current = 0;
       setMatch(track.id, "matched");
       setSong(found);
+      setPaused(false);
       bridge(track, found);
+      // Songs picked here (a tap, Next, Previous, Up Next) go to the iPhone too. While following,
+      // the iPhone follows Spotify by itself.
+      if (sourceRef.current !== FOLLOW_LABEL) toPhone.current(track);
       if (!music) {
         // Free mode: the embed loads the song; the listener taps Play inside it.
         switching.current = false;
@@ -298,15 +306,18 @@ export default function Dashboard({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ track }),
       }).catch(() => null);
-      if (res?.ok) toast(`Sent "${track.name}" to your iPhone.`);
+      if (res?.ok) toast(`Playing "${track.name}" on your iPhone.`);
       else toast("Couldn't reach your iPhone. Is WaveMatch Sync running?", "error");
     },
     [toast],
   );
 
+  toPhone.current = (t: Track) => {
+    if (phoneRef.current) sendToPhone(t);
+  };
+
   const startQueue = useCallback(
     (tracks: Track[], i: number, label: string) => {
-      if (phoneRef.current && tracks[i]) sendToPhone(tracks[i]);
       if (locked) return;
       if (follow) {
         setFollow(false);
@@ -319,12 +330,39 @@ export default function Dashboard({
       missingStreak.current = 0;
       playAt(i);
     },
-    [locked, playAt, follow, toast, sendToPhone],
+    [locked, playAt, follow, toast],
   );
+
+  // Free mode has no player to pause here, so Play/Pause acts on Spotify (when following) and the iPhone.
+  const remoteToggle = async () => {
+    const action = paused ? "play" : "pause";
+    if (!follow && !phoneRef.current) {
+      setShowEmbed(true);
+      toast("Use the Apple Music player below to play or pause on this device.");
+      return;
+    }
+    setPaused(!paused);
+    const calls: Promise<Response | null>[] = [];
+    if (follow) calls.push(fetch(`/api/spotify/player/${action}`, { method: "POST" }).catch(() => null));
+    if (phoneRef.current)
+      calls.push(
+        fetch("/api/phone/control", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action }),
+        }).catch(() => null),
+      );
+    const results = await Promise.all(calls);
+    if (results.some((r) => !r?.ok)) {
+      const d = await results.find((r) => r && !r.ok)?.json().catch(() => null);
+      toast(d?.error === "scope" ? "Sign out and connect Spotify again (one time) to control Spotify from here." : `Couldn't ${action} everywhere. Try again.`, "error");
+    }
+  };
 
   const controls = {
     toggle: () => {
-      if (locked || !music) return;
+      if (!music) return void remoteToggle();
+      if (locked) return;
       if (playing) music.pause();
       else if (song) music.play();
       else if (queueRef.current.length) playAt(Math.max(indexRef.current, 0));
@@ -361,15 +399,18 @@ export default function Dashboard({
   const [menu, setMenu] = useState(false);
   const [tab, setTab] = useState<TabId>("home");
   const [nowOpen, setNowOpen] = useState(false);
-  const row = { currentId: current?.id ?? null, matches, playing };
-  // Free mode: the listener has to tap Play inside the Apple embed, so show it.
+  const row = { currentId: current?.id ?? null, matches, playing: embed ? !paused : playing };
   const play = (tracks: Track[], i: number, label: string) => {
     startQueue(tracks, i, label);
-    if (embed && !locked) setNowOpen(true);
   };
   // Something is audibly playing: Apple Music here, or the Spotify song being followed, or the iPhone.
-  const live = playing || (follow && !!spotifyNow?.isPlaying) || (phone.connected && !!phone.title);
-  const player = { track: current, song, source, resolving, playing, time, volume, locked, queue, index, matches, controls, embed, follow, live };
+  const live = !paused && (playing || (follow && !!spotifyNow?.isPlaying) || (phone.connected && !!phone.title));
+  // In free mode "playing" means: not paused from here.
+  const shownPlaying = embed ? !!current && !paused : playing;
+  const player = {
+    track: current, song, source, resolving, playing: shownPlaying, time, volume, locked, queue, index, matches, controls, embed, follow, live,
+    showEmbed, onShowEmbed: () => setShowEmbed((v) => !v), phoneConnected: phone.connected,
+  };
 
   const account = (
     <div className="relative">
@@ -404,7 +445,7 @@ export default function Dashboard({
 
   return (
     <div className="fixed inset-0 overflow-hidden bg-black">
-      <Equalizer active={live} className="pointer-events-none fixed inset-x-0 bottom-0 h-[45vh] opacity-30" />
+      <LiquidWave active={live} className="pointer-events-none fixed inset-x-0 bottom-0 h-[34vh] opacity-40" />
       {(["home", "library", "search"] as const).map((id) => (
         <main
           key={id}

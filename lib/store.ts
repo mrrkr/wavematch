@@ -35,3 +35,13 @@ export async function getJSON<T>(key: string): Promise<T | null> {
 export async function setJSON(key: string, value: unknown, ttlSeconds: number): Promise<void> {
   await command(["SET", key, JSON.stringify(value), "EX", ttlSeconds]);
 }
+
+/** Reads a value and deletes it, so it's handled once. */
+export async function takeJSON<T>(key: string): Promise<T | null> {
+  const v = await command(["GETDEL", key]);
+  try {
+    return v ? (JSON.parse(v) as T) : null;
+  } catch {
+    return null;
+  }
+}

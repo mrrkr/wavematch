@@ -2,8 +2,8 @@ import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { API, refresh } from "@/lib/spotify";
 import { readPhoneKey } from "@/lib/phone";
-import { getJSON, setJSON } from "@/lib/store";
-import { commandKey, countryOf, phoneSong, presenceKey, trackFromSpotify, type Command, type Presence } from "@/lib/phoneSong";
+import { getJSON, setJSON, takeJSON } from "@/lib/store";
+import { controlKey, type Control, commandKey, countryOf, phoneSong, presenceKey, trackFromSpotify, type Command, type Presence } from "@/lib/phoneSong";
 
 export const dynamic = "force-dynamic";
 
@@ -80,6 +80,10 @@ async function poll(req: NextRequest) {
     // Same track as last time: skip the Apple lookup.
     out = last.startsWith(`${track.id}:`) ? { song: last } : { ...(await phoneSong(track, countryOf(req.headers))) };
   }
+
+  // Play/Pause pressed on the website.
+  const ctl = user ? await takeJSON<Control>(controlKey(user)).catch(() => null) : null;
+  if (ctl && Date.now() - ctl.at < 60_000) out.ctl = ctl.action;
 
   // Let the website know this iPhone is connected (every 20s, or when the song changes).
   if (out.title) Object.assign(c, { title: out.title, artist: out.artist });

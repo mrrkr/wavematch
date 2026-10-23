@@ -47,6 +47,9 @@ export const countryOf = (headers: Headers) => (headers.get("x-vercel-ip-country
 // Store keys, per Spotify user.
 export const presenceKey = (user: string) => `wm:phone:${user}`;
 export const commandKey = (user: string) => `wm:cmd:${user}`;
+// Play/Pause pressed on the website, picked up once by the shortcut.
+export const controlKey = (user: string) => `wm:ctl:${user}`;
+export type Control = { action: "pause" | "play"; at: number };
 
 export type Presence = { at: number; title: string | null; artist: string | null };
 // A song sent from the website. It wins until Spotify moves to a different track.

@@ -57,7 +57,8 @@ body {
   }
   /* Floating bars: translucent, blurred, with a light rim, standing in for Liquid Glass. */
   .wm-glass {
-    @apply border border-white/[0.1] bg-[#1e1e20]/[0.92] shadow-[0_8px_30px_rgba(0,0,0,0.5)] backdrop-blur-2xl backdrop-saturate-[1.8];
+    /* Nearly opaque and no backdrop blur: blurring over the moving waveform made iPhone lag. */
+    @apply border border-white/[0.1] bg-[#1e1e20]/[0.96] shadow-[0_8px_30px_rgba(0,0,0,0.5)];
   }
   .wm-icon {
     @apply inline-flex items-center justify-center rounded-full text-white transition active:scale-90 active:bg-white/10 disabled:opacity-30;
@@ -129,16 +130,28 @@ input[type="range"].wm-range::-moz-range-thumb {
 
 @keyframes wm-bar { from { height: 3px; } to { height: 14px; } }
 
-/* Background equalizer */
-.wm-eq {
-  animation: wm-eq ease-in-out infinite alternate;
-  transition: transform 0.8s cubic-bezier(0.32, 0.72, 0, 1);
+/* Liquid waveform: layers slide sideways and swell while music plays, and sink low when it stops. */
+.wm-liquid-layer {
+  transform-origin: bottom;
+  transform: scaleY(0.35);
+  transition: transform 1.2s cubic-bezier(0.32, 0.72, 0, 1);
+  will-change: transform;
 }
-@keyframes wm-eq {
-  0% { transform: scaleY(0.12); }
-  45% { transform: scaleY(0.85); }
-  70% { transform: scaleY(0.4); }
-  100% { transform: scaleY(1); }
+.wm-liquid.is-live .wm-liquid-layer {
+  animation: wm-swell ease-in-out infinite alternate;
+}
+.wm-liquid-slide {
+  animation: wm-slide linear infinite;
+  animation-play-state: paused;
+  will-change: transform;
+}
+.wm-liquid.is-live .wm-liquid-slide {
+  animation-play-state: running;
+}
+@keyframes wm-slide { to { transform: translateX(-50%); } }
+@keyframes wm-swell {
+  from { transform: scaleY(0.75); }
+  to { transform: scaleY(1.08); }
 }
 
 /* The Spotify-to-Apple wave on Home flows while following. */
@@ -151,7 +164,7 @@ input[type="range"].wm-range::-moz-range-thumb {
 @media (prefers-reduced-motion: reduce) {
   .aurora span { animation: none; }
   .wm-wave { animation: none; }
-  .wm-eq { animation: none; }
+  .wm-liquid-layer, .wm-liquid-slide { animation: none !important; }
 }
 @media (prefers-reduced-transparency: reduce) {
   .wm-glass { @apply bg-[#252527] backdrop-blur-none; }

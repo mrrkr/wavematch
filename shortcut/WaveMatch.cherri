@@ -37,6 +37,16 @@ repeat i for 5000 {
         stop()
     }
 
+    // Play/Pause pressed on the website.
+    const ctl = getValue(data, "ctl")
+    @c = "{ctl}"
+    if @c == "pause" {
+        pause()
+    }
+    if @c == "play" {
+        play()
+    }
+
     const song = getValue(data, "song")
     @s = "{song}"
 
