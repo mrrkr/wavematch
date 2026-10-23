@@ -1,8 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import gsap from "gsap";
-import { AlertIcon, BackIcon, PlayIcon, Spinner, SpotifyLogo } from "./Icons";
+import { AlertIcon, BackIcon, ChevronRight, ClockIcon, HeartIcon, PlayIcon, PlaylistIcon, SearchIcon, Spinner } from "./Icons";
 import type { MatchState, Playlist, Track } from "@/lib/client/types";
 import {
   SpotifyError,
@@ -14,18 +13,14 @@ import {
   type Page,
 } from "@/lib/client/spotifyApi";
 
-type Tab = "search" | "playlists" | "recent" | "liked";
-const TABS: { id: Tab; label: string }[] = [
-  { id: "search", label: "Search" },
-  { id: "playlists", label: "Playlists" },
-  { id: "recent", label: "Recently played" },
-  { id: "liked", label: "Liked songs" },
-];
+export type OnPlay = (tracks: Track[], index: number, label: string) => void;
+export type RowState = { currentId: string | null; matches: Record<string, MatchState>; playing: boolean };
 
 type ListState<T> = { items: T[]; next: number | null; loading: boolean; error?: string };
 const empty = <T,>(): ListState<T> => ({ items: [], next: 0, loading: false });
 
-function useList<T>(fetcher: (offset: number) => Promise<Page<T>>, key: string) {
+/** A paged Spotify list. Loads its first page on its own unless `idle`. */
+export function useList<T>(fetcher: (offset: number) => Promise<Page<T>>, key: string, idle = false) {
   const [s, setS] = useState<ListState<T>>(empty);
   const busy = useRef(false);
   const currentKey = useRef(key);
@@ -36,10 +31,12 @@ function useList<T>(fetcher: (offset: number) => Promise<Page<T>>, key: string) 
     const startedFor = key;
     setS((p) => ({ ...p, loading: true, error: undefined }));
     try {
-      const page = await fetcher(s.next ?? 0);
+      const offset = s.next ?? 0;
+      const page = await fetcher(offset);
       // A newer search replaced this one while it was loading.
       if (currentKey.current !== startedFor) return;
-      setS((p) => ({ items: [...p.items, ...page.items], next: page.next, loading: false }));
+      // The first page replaces (a repeated first load must not duplicate rows).
+      setS((p) => ({ items: offset === 0 ? page.items : [...p.items, ...page.items], next: page.next, loading: false }));
     } catch (e: any) {
       if (currentKey.current !== startedFor) return;
       const msg =
@@ -56,208 +53,307 @@ function useList<T>(fetcher: (offset: number) => Promise<Page<T>>, key: string) 
     busy.current = false;
     setS(empty());
   }, [key]);
+  useEffect(() => {
+    if (!idle && s.items.length === 0 && s.next === 0 && !s.loading && !s.error) load();
+  }, [s, load, idle]);
   return [s, load] as const;
 }
 
-export default function Library({
+/* ───────────────────────── Library tab ───────────────────────── */
+
+type Page2 = "playlists" | "liked" | "recent" | Playlist;
+
+export function LibraryView({ onPlay, row }: { onPlay: OnPlay; row: RowState }) {
+  const [stack, setStack] = useState<Page2[]>([]);
+  const page = stack[stack.length - 1];
+  const push = (p: Page2) => setStack((s) => [...s, p]);
+  const pop = () => setStack((s) => s.slice(0, -1));
+  const [playlists, loadPlaylists] = useList<Playlist>((o) => getPlaylists(o), "playlists");
+
+  if (page === "liked") return <TrackPage title="Liked Songs" back="Library" onBack={pop} fetcher={getLikedTracks} listKey="liked" onPlay={onPlay} row={row} />;
+  if (page === "recent")
+    return <TrackPage title="Recently Played" back="Library" onBack={pop} fetcher={() => getRecentTracks()} listKey="recent" onPlay={onPlay} row={row} />;
+  if (page === "playlists")
+    return (
+      <div className="wm-page">
+        <NavBack label="Library" onClick={pop} />
+        <h1 className="wm-title">Playlists</h1>
+        <PlaylistGrid list={playlists} load={loadPlaylists} onOpen={push} />
+      </div>
+    );
+  if (page) return <PlaylistPage playlist={page} back={stack.length > 1 ? "Playlists" : "Library"} onBack={pop} onPlay={onPlay} row={row} />;
+
+  return (
+    <div className="wm-page">
+      <h1 className="wm-title mt-10">Library</h1>
+      <ul className="mt-2">
+        {(
+          [
+            ["playlists", "Playlists", PlaylistIcon],
+            ["liked", "Liked Songs", HeartIcon],
+            ["recent", "Recently Played", ClockIcon],
+          ] as const
+        ).map(([id, label, Icon]) => (
+          <li key={id}>
+            <button onClick={() => push(id)} className="wm-row flex w-full items-center gap-4 py-3 text-left">
+              <Icon className="h-6 w-6 shrink-0 text-apple" />
+              <span className="wm-sep flex flex-1 items-center py-1 text-[19px]">
+                {label}
+                <ChevronRight className="ml-auto h-4 w-4 text-label3" />
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      <h2 className="wm-h2 mt-8">Your Playlists</h2>
+      <PlaylistGrid list={playlists} load={loadPlaylists} onOpen={push} />
+    </div>
+  );
+}
+
+function PlaylistGrid({ list, load, onOpen }: { list: ListState<Playlist>; load: () => void; onOpen: (p: Playlist) => void }) {
+  return (
+    <>
+      <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-5 sm:grid-cols-3">
+        {list.items.map((p) => (
+          <button key={p.id} onClick={() => onOpen(p)} className="min-w-0 text-left transition active:opacity-60">
+            <Art src={p.image} className="aspect-square w-full rounded-lg shadow-art" />
+            <div className="mt-2 truncate text-[15px]">{p.name}</div>
+            <div className="truncate text-[13px] text-label2">{p.owner}</div>
+          </button>
+        ))}
+      </div>
+      <ListFooter list={list} load={load} />
+    </>
+  );
+}
+
+export function PlaylistPage({
+  playlist,
+  back,
+  onBack,
   onPlay,
-  currentId,
-  matches,
-  playing,
+  row,
 }: {
-  onPlay: (tracks: Track[], index: number, label: string) => void;
-  currentId: string | null;
-  matches: Record<string, MatchState>;
-  playing: boolean;
+  playlist: Playlist;
+  back: string;
+  onBack: () => void;
+  onPlay: OnPlay;
+  row: RowState;
 }) {
-  const [tab, setTab] = useState<Tab>("playlists");
-  const [open, setOpen] = useState<Playlist | null>(null);
+  const [tracks, load] = useList<Track>((o) => getPlaylistTracks(playlist.id, o), playlist.id);
+  return (
+    <div className="wm-page">
+      <NavBack label={back} onClick={onBack} />
+      <div className="mt-2 flex flex-col items-center text-center">
+        <Art src={playlist.image} className="aspect-square w-[min(64vw,260px)] rounded-xl shadow-art" />
+        <h1 className="mt-5 text-[22px] font-bold leading-tight">{playlist.name}</h1>
+        <p className="text-[17px] text-apple">{playlist.owner}</p>
+        <div className="mt-4 grid w-full max-w-sm grid-cols-2 gap-3">
+          <button className="wm-pill" disabled={!tracks.items.length} onClick={() => onPlay(tracks.items, 0, playlist.name)}>
+            <PlayIcon className="h-4 w-4" /> Play
+          </button>
+          <button
+            className="wm-pill"
+            disabled={!tracks.items.length}
+            onClick={() => {
+              const s = [...tracks.items].sort(() => Math.random() - 0.5);
+              onPlay(s, 0, playlist.name);
+            }}
+          >
+            <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M3 7h3.5c2 0 3.2 1 4.3 2.6l2.4 4.8c1.1 1.6 2.3 2.6 4.3 2.6H21M18 4l3 3-3 3M3 17h3.5c1.2 0 2.1-.4 2.9-1M15 8.1c.8-.7 1.6-1.1 2.5-1.1H21M18 14l3 3-3 3" />
+            </svg>
+            Shuffle
+          </button>
+        </div>
+      </div>
+      <TrackList list={tracks} load={load} label={playlist.name} onPlay={onPlay} row={row} className="mt-6" />
+    </div>
+  );
+}
+
+function TrackPage({
+  title,
+  back,
+  onBack,
+  fetcher,
+  listKey,
+  onPlay,
+  row,
+}: {
+  title: string;
+  back: string;
+  onBack: () => void;
+  fetcher: (o: number) => Promise<Page<Track>>;
+  listKey: string;
+  onPlay: OnPlay;
+  row: RowState;
+}) {
+  const [list, load] = useList<Track>(fetcher, listKey);
+  return (
+    <div className="wm-page">
+      <NavBack label={back} onClick={onBack} />
+      <h1 className="wm-title">{title}</h1>
+      <TrackList list={list} load={load} label={title} onPlay={onPlay} row={row} className="mt-2" />
+    </div>
+  );
+}
+
+/* ───────────────────────── Search tab ───────────────────────── */
+
+export function SearchView({ onPlay, row, active }: { onPlay: OnPlay; row: RowState; active: boolean }) {
   const [draft, setDraft] = useState("");
   const [query, setQuery] = useState("");
-  const body = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLInputElement>(null);
 
   // Search as you type, with a short pause so we don't hit Spotify on every key.
   useEffect(() => {
-    const t = setTimeout(() => setQuery(draft.trim()), 400);
+    const t = setTimeout(() => setQuery(draft.trim()), 350);
     return () => clearTimeout(t);
   }, [draft]);
-
-  const [playlists, loadPlaylists] = useList<Playlist>((o) => getPlaylists(o), "playlists");
-  const [recent, loadRecent] = useList<Track>(() => getRecentTracks(), "recent");
-  const [liked, loadLiked] = useList<Track>((o) => getLikedTracks(o), "liked");
-  const [plTracks, loadPlTracks] = useList<Track>((o) => getPlaylistTracks(open!.id, o), open?.id ?? "none");
-  const [found, loadFound] = useList<Track>((o) => searchTracks(query, o), `search:${query}`);
-
-  const active = open
-    ? plTracks
-    : tab === "search"
-      ? found
-      : tab === "playlists"
-        ? playlists
-        : tab === "recent"
-          ? recent
-          : liked;
-  const loadActive = open
-    ? loadPlTracks
-    : tab === "search"
-      ? loadFound
-      : tab === "playlists"
-        ? loadPlaylists
-        : tab === "recent"
-          ? loadRecent
-          : loadLiked;
-  const searchIdle = !open && tab === "search" && !query;
-
-  // First page for each view
   useEffect(() => {
-    if (searchIdle) return;
-    if (active.items.length === 0 && active.next === 0 && !active.loading && !active.error) loadActive();
-  }, [active, loadActive, searchIdle]);
+    if (active && !draft) input.current?.focus({ preventScroll: true });
+  }, [active]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => {
-    if (!body.current) return;
-    body.current.scrollTop = 0;
-    gsap.fromTo(body.current, { opacity: 0, x: open ? 24 : -12 }, { opacity: 1, x: 0, duration: 0.5, ease: "expo.out" });
-  }, [tab, open]);
-
-  const label = open ? open.name : tab === "search" ? `Search: ${query}` : TABS.find((t) => t.id === tab)!.label;
+  const [found, load] = useList<Track>((o) => searchTracks(query, o), `search:${query}`, !query);
 
   return (
-    <section className="glass flex h-full min-h-0 flex-col overflow-hidden">
-      <div className="flex items-center gap-2 border-b border-white/5 px-5 pb-3 pt-5">
-        <SpotifyLogo className="h-5 w-5 text-spotify" />
-        <h2 className="text-sm font-semibold uppercase tracking-[0.18em] text-white/60">Spotify library</h2>
+    <div className="wm-page">
+      <h1 className="wm-title mt-10">Search</h1>
+      <div className="sticky top-0 z-10 -mx-4 bg-black/80 px-4 pb-3 pt-[max(.5rem,env(safe-area-inset-top))] backdrop-blur-xl">
+        <label className="flex h-11 items-center gap-2 rounded-xl bg-fill px-3">
+          <SearchIcon className="h-[18px] w-[18px] shrink-0 text-label2" />
+          <input
+            ref={input}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                setQuery(draft.trim());
+                (e.target as HTMLInputElement).blur();
+              }
+            }}
+            type="search"
+            enterKeyHint="search"
+            placeholder="Songs and artists on Spotify"
+            className="min-w-0 flex-1 bg-transparent text-[17px] outline-none placeholder:text-label2"
+            aria-label="Search Spotify"
+          />
+          {draft && (
+            <button onClick={() => setDraft("")} aria-label="Clear search" className="flex h-7 w-7 items-center justify-center">
+              <span className="flex h-[18px] w-[18px] items-center justify-center rounded-full bg-label3 text-[11px] font-bold text-black">✕</span>
+            </button>
+          )}
+        </label>
       </div>
-
-      {open ? (
-        <div className="flex items-center gap-3 px-4 py-3">
-          <button className="icon-btn h-9 w-9" onClick={() => setOpen(null)} aria-label="Back to playlists">
-            <BackIcon />
-          </button>
-          <Art src={open.image} className="h-12 w-12 rounded-lg" />
-          <div className="min-w-0 flex-1">
-            <div className="truncate font-semibold">{open.name}</div>
-            <div className="truncate text-xs text-white/50">{open.owner}</div>
-          </div>
-          <button
-            className="btn bg-spotify px-4 py-2 text-black hover:brightness-110"
-            disabled={!plTracks.items.length}
-            onClick={() => onPlay(plTracks.items, 0, open.name)}
-          >
-            <PlayIcon className="h-4 w-4" /> Play
-          </button>
-        </div>
+      {query ? (
+        <TrackList list={found} load={load} label={`Search: ${query}`} onPlay={onPlay} row={row} empty="No songs found. Try another spelling." />
       ) : (
-        <div className="flex gap-1.5 overflow-x-auto px-4 py-3 scroll-soft">
-          {TABS.map((t) => (
-            <button
-              key={t.id}
-              onClick={() => setTab(t.id)}
-              className={`whitespace-nowrap rounded-full px-4 py-1.5 text-sm transition ${
-                tab === t.id ? "bg-white text-black" : "bg-white/5 text-white/70 hover:bg-white/10"
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
+        <div className="py-16 text-center">
+          <SearchIcon className="mx-auto h-10 w-10 text-label3" />
+          <p className="mt-3 text-[17px] font-semibold">Search Spotify</p>
+          <p className="mt-1 text-[15px] text-label2">Tap a result and it plays on Apple Music.</p>
         </div>
       )}
+    </div>
+  );
+}
 
-      {!open && tab === "search" && (
-        <div className="px-4 pb-2">
-          <div className="flex items-center gap-2 rounded-full border border-white/10 bg-black/30 px-4 py-2 focus-within:border-white/30">
-            <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0 text-white/50" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-              <circle cx="11" cy="11" r="7" />
-              <path d="m20 20-3.5-3.5" />
-            </svg>
-            <input
-              autoFocus
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && setQuery(draft.trim())}
-              placeholder="Search songs or artists on Spotify"
-              className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-white/35"
-              aria-label="Search Spotify"
-            />
-            {draft && (
-              <button onClick={() => setDraft("")} className="text-xs text-white/50 hover:text-white" aria-label="Clear search">
-                Clear
-              </button>
-            )}
-          </div>
-        </div>
+/* ───────────────────────── Shared pieces ───────────────────────── */
+
+export function TrackList({
+  list,
+  load,
+  label,
+  onPlay,
+  row,
+  className = "",
+  empty = "Nothing here yet.",
+  limit,
+}: {
+  list: ListState<Track>;
+  load: () => void;
+  label: string;
+  onPlay: OnPlay;
+  row: RowState;
+  className?: string;
+  empty?: string;
+  limit?: number;
+}) {
+  const items = limit ? list.items.slice(0, limit) : list.items;
+  return (
+    <div className={className}>
+      <ul>
+        {items.map((t, i) => (
+          <TrackRow
+            key={`${t.id}-${i}`}
+            track={t}
+            current={t.id === row.currentId}
+            playing={row.playing}
+            match={row.matches[t.id]}
+            onClick={() => onPlay(list.items, i, label)}
+          />
+        ))}
+      </ul>
+      {!limit && <ListFooter list={list} load={load} empty={empty} />}
+      {limit && list.loading && <Loading />}
+      {limit && list.error && <ErrorNote text={list.error} />}
+    </div>
+  );
+}
+
+/** Loading, errors, empty state, and loading the next page when it scrolls into view. */
+function ListFooter<T>({ list, load, empty = "Nothing here yet." }: { list: ListState<T>; load: () => void; empty?: string }) {
+  const sentinel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = sentinel.current;
+    if (!el || !list.next || list.loading) return;
+    const io = new IntersectionObserver((e) => e[0].isIntersecting && load(), { rootMargin: "400px" });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [list.next, list.loading, load]);
+  return (
+    <>
+      {list.loading && <Loading />}
+      {list.error && <ErrorNote text={list.error} />}
+      {!list.loading && !list.error && list.next === null && list.items.length === 0 && (
+        <p className="py-12 text-center text-[15px] text-label2">{empty}</p>
       )}
+      <div ref={sentinel} />
+    </>
+  );
+}
 
-      <div ref={body} className="min-h-0 flex-1 overflow-y-auto px-2 pb-4 scroll-soft">
-        {!open && tab === "playlists" ? (
-          <div className="grid grid-cols-2 gap-3 p-2 sm:grid-cols-3">
-            {playlists.items.map((p) => (
-              <button
-                key={p.id}
-                onClick={() => setOpen(p)}
-                className="group rounded-2xl p-2 text-left transition hover:bg-white/[0.06]"
-              >
-                <Art src={p.image} className="aspect-square w-full rounded-xl shadow-lg transition group-hover:scale-[1.02]" />
-                <div className="mt-2 truncate text-sm font-medium">{p.name}</div>
-                <div className="truncate text-xs text-white/45">
-                  {p.owner}
-                  {p.total != null ? ` · ${p.total} songs` : ""}
-                </div>
-              </button>
-            ))}
-          </div>
-        ) : (
-          <ul className="space-y-0.5">
-            {(active.items as Track[]).map((t, i) => (
-              <TrackRow
-                key={`${t.id}-${i}`}
-                track={t}
-                n={i + 1}
-                current={t.id === currentId}
-                playing={playing}
-                match={matches[t.id]}
-                onClick={() => onPlay(active.items as Track[], i, label)}
-              />
-            ))}
-          </ul>
-        )}
+const Loading = () => (
+  <div className="flex justify-center py-6 text-label2">
+    <Spinner className="h-5 w-5" />
+  </div>
+);
 
-        {active.loading && (
-          <div className="flex justify-center py-6 text-white/50">
-            <Spinner className="h-5 w-5" />
-          </div>
-        )}
-        {active.error && (
-          <div className="mx-3 my-4 flex gap-2 rounded-2xl border border-white/10 bg-white/5 p-4 text-sm text-white/70">
-            <AlertIcon className="mt-0.5 h-4 w-4 shrink-0 text-apple" /> {active.error}
-          </div>
-        )}
-        {searchIdle && <p className="py-10 text-center text-sm text-white/40">Type a song or artist to search Spotify.</p>}
-        {!searchIdle && !active.loading && !active.error && active.next === null && active.items.length === 0 && (
-          <p className="py-10 text-center text-sm text-white/40">{tab === "search" && !open ? "No songs found." : "Nothing here yet."}</p>
-        )}
-        {!active.loading && !!active.next && (
-          <div className="flex justify-center py-4">
-            <button className="btn-ghost" onClick={loadActive}>
-              Load more
-            </button>
-          </div>
-        )}
-      </div>
-    </section>
+const ErrorNote = ({ text }: { text: string }) => (
+  <div className="my-4 flex gap-2 rounded-xl bg-surface p-4 text-[15px] text-label2">
+    <AlertIcon className="mt-0.5 h-4 w-4 shrink-0 text-apple" /> {text}
+  </div>
+);
+
+export function NavBack({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <button onClick={onClick} className="-ml-2 flex h-11 items-center pr-3 text-[17px] text-apple active:opacity-50">
+      <BackIcon className="h-6 w-6" />
+      {label}
+    </button>
   );
 }
 
 function TrackRow({
   track,
-  n,
   current,
   playing,
   match,
   onClick,
 }: {
   track: Track;
-  n: number;
   current: boolean;
   playing: boolean;
   match?: MatchState;
@@ -265,32 +361,27 @@ function TrackRow({
 }) {
   return (
     <li>
-      <button
-        onClick={onClick}
-        className={`group flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition ${
-          current ? "bg-white/[0.09]" : "hover:bg-white/[0.05]"
-        }`}
-      >
-        <span className="w-6 text-right text-xs tabular-nums text-white/35">
-          {current && playing ? <Bars /> : n}
+      <button onClick={onClick} className="wm-row flex w-full items-center gap-3 text-left">
+        <span className="relative shrink-0 py-1.5" data-track-art={track.id}>
+          <Art src={track.artwork} className="h-12 w-12 rounded-md" />
+          {current && (
+            <span className="absolute inset-y-1.5 inset-x-0 flex items-center justify-center rounded-md bg-black/45">
+              {playing ? <Bars /> : <PlayIcon className="h-4 w-4" />}
+            </span>
+          )}
         </span>
-        <span className="relative" data-track-art={track.id}>
-          <Art src={track.artwork} className="h-11 w-11 rounded-md" />
-          <span className="absolute inset-0 flex items-center justify-center rounded-md bg-black/50 opacity-0 transition group-hover:opacity-100">
-            <PlayIcon className="h-4 w-4" />
+        <span className="wm-sep flex min-w-0 flex-1 items-center gap-2 self-stretch">
+          <span className="min-w-0 flex-1">
+            <span className={`block truncate text-[16px] ${current ? "text-apple" : ""}`}>{track.name}</span>
+            <span className="block truncate text-[14px] text-label2">{track.artists.join(", ")}</span>
           </span>
+          {match === "missing" && (
+            <span title="Not on Apple Music" aria-label="Not on Apple Music" className="text-apple">
+              <AlertIcon className="h-4 w-4" />
+            </span>
+          )}
+          {match === "pending" && <Spinner className="h-3.5 w-3.5 text-label2" />}
         </span>
-        <span className="min-w-0 flex-1">
-          <span className={`block truncate text-sm font-medium ${current ? "text-spotify" : ""}`}>{track.name}</span>
-          <span className="block truncate text-xs text-white/50">{track.artists.join(", ")}</span>
-        </span>
-        {match === "missing" && (
-          <span title="Not available on Apple Music" className="text-apple">
-            <AlertIcon className="h-4 w-4" />
-          </span>
-        )}
-        {match === "pending" && <Spinner className="h-3.5 w-3.5 text-white/40" />}
-        <span className="hidden w-10 text-right text-xs tabular-nums text-white/40 sm:block">{fmt(track.durationMs / 1000)}</span>
       </button>
     </li>
   );
@@ -299,23 +390,22 @@ function TrackRow({
 export function Art({ src, className = "" }: { src: string | null; className?: string }) {
   return src ? (
     // eslint-disable-next-line @next/next/no-img-element
-    <img src={src} alt="" loading="lazy" className={`bg-white/5 object-cover ${className}`} />
+    <img src={src} alt="" loading="lazy" className={`bg-surface object-cover ${className}`} />
   ) : (
-    <div className={`bg-gradient-to-br from-white/10 to-white/[0.02] ${className}`} />
+    <div className={`flex items-center justify-center bg-gradient-to-br from-surface2 to-surface text-label3 ${className}`}>
+      <svg viewBox="0 0 24 24" className="h-1/3 w-1/3" fill="currentColor">
+        <path d="M18.5 3.1 9.3 5a1 1 0 0 0-.8 1v9.4a3 3 0 1 0 1.8 2.75V9.6l7.4-1.5v5.3a3 3 0 1 0 1.8 2.75V4.08a1 1 0 0 0-1-.98Z" />
+      </svg>
+    </div>
   );
 }
 
-function Bars() {
+export function Bars() {
   return (
-    <span className="inline-flex h-3 items-end gap-[2px]">
+    <span className="inline-flex h-3.5 items-end gap-[2px]" aria-label="Playing">
       {[0, 1, 2].map((i) => (
-        <span
-          key={i}
-          className="w-[3px] rounded-sm bg-spotify"
-          style={{ animation: `wm-bar .9s ${i * 0.15}s ease-in-out infinite alternate` }}
-        />
+        <span key={i} className="w-[3px] rounded-sm bg-white" style={{ animation: `wm-bar .9s ${i * 0.15}s ease-in-out infinite alternate` }} />
       ))}
-      <style>{`@keyframes wm-bar{from{height:3px}to{height:12px}}`}</style>
     </span>
   );
 }

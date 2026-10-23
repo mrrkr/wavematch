@@ -2,10 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import gsap from "gsap";
-import Library from "./Library";
-import PlayerPanel from "./PlayerPanel";
+import { LibraryView, SearchView } from "./Library";
+import HomeView from "./Home";
+import { MiniPlayer, NowPlaying } from "./Player";
 import Toasts, { type Toast } from "./Toasts";
-import { SpotifyLogo } from "./Icons";
+import { HomeIcon, LibraryIcon, PhoneIcon, SearchIcon } from "./Icons";
 import type { ConnectedUser } from "./Onboarding";
 import type { AppleSong, MatchState, Track } from "@/lib/client/types";
 import { resolveOnApple } from "@/lib/client/match";
@@ -50,7 +51,6 @@ export default function Dashboard({
   const lastTime = useRef({ cur: 0, dur: 0 });
   const missingStreak = useRef(0);
   const sourceRef = useRef("");
-  const root = useRef<HTMLDivElement>(null);
 
   const toast = useCallback((text: string, tone: Toast["tone"] = "info") => {
     const id = Math.random().toString(36).slice(2);
@@ -59,13 +59,6 @@ export default function Dashboard({
   }, []);
 
   const setMatch = (id: string, s: MatchState) => setMatches((m) => (m[id] === s ? m : { ...m, [id]: s }));
-
-  useEffect(() => {
-    const ctx = gsap.context(() => {
-      gsap.from("[data-panel]", { y: 30, opacity: 0, duration: 1, stagger: 0.15, ease: "expo.out" });
-    }, root);
-    return () => ctx.revert();
-  }, []);
 
   const prefetch = useCallback(
     (from: number) => {
@@ -289,7 +282,7 @@ export default function Dashboard({
       if (locked) return;
       if (follow) {
         setFollow(false);
-        toast("Stopped following Spotify. Turn it back on at the top.");
+        toast("Stopped following Spotify. Turn it back on in Home.");
       }
       sourceRef.current = label;
       queueRef.current = tracks;
@@ -337,133 +330,135 @@ export default function Dashboard({
 
   const current = index >= 0 ? queue[index] : null;
   const [menu, setMenu] = useState(false);
+  const [tab, setTab] = useState<TabId>("home");
+  const [nowOpen, setNowOpen] = useState(false);
+  const row = { currentId: current?.id ?? null, matches, playing };
+  // Free mode: the listener has to tap Play inside the Apple embed, so show it.
+  const play = (tracks: Track[], i: number, label: string) => {
+    startQueue(tracks, i, label);
+    if (embed && !locked) setNowOpen(true);
+  };
+  const player = { track: current, song, source, resolving, playing, time, volume, locked, queue, index, matches, controls, embed };
 
-  return (
-    <div ref={root} className="safe-x mx-auto flex min-h-screen max-w-[1500px] flex-col px-4 pb-6 pt-4 sm:px-6 lg:h-screen">
-      <header className="mb-4 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-spotify/80 via-[#6d4aff]/70 to-apple/80">
-            <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="white" strokeWidth="2.2" strokeLinecap="round">
-              <path d="M2 12c2.5-5 5-5 7.5 0s5 5 7.5 0 3.5-3 5-1.5" />
-            </svg>
-          </div>
-          <span className="hidden text-lg font-semibold tracking-tight min-[400px]:inline">WaveMatch</span>
-        </div>
-        <div className="flex items-center gap-2 sm:gap-3">
+  const account = (
+    <div className="relative">
+      <button onClick={() => setMenu((m) => !m)} className="mb-1 rounded-full active:opacity-60" aria-label="Account" aria-expanded={menu}>
+        {user.image ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={user.image} alt="" className="h-9 w-9 rounded-full object-cover" />
+        ) : (
+          <span className="flex h-9 w-9 items-center justify-center rounded-full bg-surface2 text-[15px] font-semibold">{user.name[0]}</span>
+        )}
+      </button>
+      {menu && <div className="fixed inset-0 z-30" onClick={() => setMenu(false)} />}
+      {menu && (
+        <div className="wm-glass absolute right-0 top-11 z-40 w-60 overflow-hidden rounded-2xl text-[17px]">
+          <div className="truncate border-b border-sep px-4 py-3 text-[13px] text-label2">Signed in to Spotify as {user.name}</div>
           <button
             onClick={() => {
-              lastFollowed.current = null;
-              setFollow((f) => !f);
+              setMenu(false);
+              onPhoneSync();
             }}
-            className={`btn px-3 py-2 text-xs sm:px-4 ${follow ? "bg-spotify text-black" : "border border-white/10 bg-white/5 text-white/70 hover:bg-white/10"}`}
-            title="Play whatever your Spotify is playing on Apple Music"
+            className="flex w-full items-center justify-between border-b border-sep px-4 py-3 text-left active:bg-white/10"
           >
-            <span className={`h-2 w-2 rounded-full ${follow ? "animate-pulse bg-black" : "bg-white/40"}`} />
-            <span className="sm:hidden">{follow ? "Live" : "Follow"}</span>
-            <span className="hidden sm:inline">{follow ? "Following Spotify" : "Follow Spotify"}</span>
+            iPhone Sync <PhoneIcon className="h-5 w-5 text-label2" />
           </button>
-          <button
-            onClick={onPhoneSync}
-            className={`px-3 py-2 text-xs sm:px-4 ${phone.connected ? "btn bg-apple text-white" : "btn-ghost"}`}
-            title="Play Spotify songs in the Apple Music app on your iPhone"
-            aria-label="iPhone sync"
-          >
-            <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-              <rect x="6" y="2" width="12" height="20" rx="3" />
-              <path d="M11 18h2" />
-            </svg>
-            {phone.connected && <span className="h-2 w-2 animate-pulse rounded-full bg-white" />}
-            <span className="hidden sm:inline">{phone.connected ? "iPhone connected" : "iPhone sync"}</span>
+          <button onClick={onSignOut} className="w-full px-4 py-3 text-left text-apple active:bg-white/10">
+            Sign Out
           </button>
-          <div className="relative">
-            <button
-              onClick={() => setMenu((m) => !m)}
-              className="glass flex items-center gap-2 rounded-full p-1 text-sm sm:pr-3"
-              aria-label="Account"
-            >
-              {user.image ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={user.image} alt="" className="h-7 w-7 rounded-full object-cover" />
-              ) : (
-                <span className="flex h-7 w-7 items-center justify-center rounded-full bg-white/10 text-xs">{user.name[0]}</span>
-              )}
-              <span className="hidden max-w-[10rem] truncate text-white/80 sm:inline">{user.name}</span>
-            </button>
-            {menu && <div className="fixed inset-0 z-30" onClick={() => setMenu(false)} />}
-            {menu && (
-              <div className="glass-strong absolute right-0 top-11 z-40 w-48 rounded-2xl p-2 text-sm">
-                <div className="truncate px-3 py-2 text-white/60">{user.name}</div>
-                <button onClick={onSignOut} className="w-full rounded-xl px-3 py-2 text-left text-white/85 hover:bg-white/10">
-                  Sign out
-                </button>
-              </div>
+        </div>
+      )}
+    </div>
+  );
+
+  return (
+    <div className="fixed inset-0 bg-black">
+      {(["home", "library", "search"] as const).map((id) => (
+        <main
+          key={id}
+          hidden={tab !== id}
+          className="safe-x h-full overflow-y-auto overscroll-contain pb-[calc(env(safe-area-inset-bottom)+10rem)]"
+        >
+          <div className="mx-auto max-w-3xl">
+            {id === "home" && (
+              <HomeView
+                onPlay={play}
+                row={row}
+                follow={follow}
+                onFollow={(on) => {
+                  lastFollowed.current = null;
+                  setFollow(on);
+                }}
+                spotifyNow={spotifyNow}
+                phone={phone}
+                onPhoneSync={onPhoneSync}
+                account={account}
+              />
             )}
+            {id === "library" && <LibraryView onPlay={play} row={row} />}
+            {id === "search" && <SearchView onPlay={play} row={row} active={tab === "search"} />}
           </div>
-        </div>
-      </header>
+        </main>
+      ))}
 
-      {phone.connected && (
-        <div className="glass mb-4 flex items-center gap-3 rounded-2xl px-4 py-3 text-sm">
-          <span className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-apple" />
-          <span className="min-w-0 truncate text-white/80">
-            <b className="text-white">iPhone connected.</b>{" "}
-            {phone.title ? (
-              <>
-                Apple Music on your iPhone: <b className="text-white">{phone.title}</b>
-                {phone.artist ? ` by ${phone.artist}` : ""}.
-              </>
-            ) : (
-              "Play something on Spotify, or tap a song here, and it plays on your iPhone."
-            )}
-          </span>
-        </div>
-      )}
-
-      {follow && (
-        <div className="glass mb-4 flex items-center gap-3 rounded-2xl px-4 py-3 text-sm">
-          <SpotifyLogo className="h-5 w-5 shrink-0 text-spotify" />
-          {spotifyNow ? (
-            <span className="min-w-0 truncate text-white/80">
-              {spotifyNow.isPlaying ? "Spotify is playing" : "Spotify is paused on"} <b className="text-white">{spotifyNow.name}</b> by {spotifyNow.artist}
-              <span className="text-white/45"> · it plays here on Apple Music. Turn Spotify's volume down so you only hear Apple Music.</span>
-            </span>
-          ) : (
-            <span className="text-white/60">Play anything in Spotify on your phone or computer, and WaveMatch will play it here on Apple Music.</span>
-          )}
-        </div>
-      )}
-
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 lg:grid-cols-2">
-        <div data-panel className="order-2 min-h-[60vh] min-w-0 lg:order-1 lg:min-h-0">
-          <Library onPlay={startQueue} currentId={current?.id ?? null} matches={matches} playing={playing} />
-        </div>
-        <div data-panel className="order-1 min-w-0 lg:order-2 lg:min-h-0">
-          <PlayerPanel
-            track={current}
-            song={song}
-            source={source}
-            resolving={resolving}
-            playing={playing}
-            time={time}
-            volume={volume}
-            locked={locked}
-            queue={queue}
-            index={index}
-            matches={matches}
-            controls={controls}
-            embed={embed}
-          />
+      {/* Floating bottom bar: MiniPlayer above the tab bar, like Music. */}
+      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 bg-gradient-to-t from-black via-black/70 to-transparent pb-[max(.5rem,env(safe-area-inset-bottom))] pt-8">
+        <div className="safe-x pointer-events-auto mx-auto max-w-xl space-y-2">
+          <MiniPlayer p={player} onOpen={() => setNowOpen(true)} />
+          <TabBar tab={tab} onTab={setTab} />
         </div>
       </div>
 
+      <NowPlaying p={player} open={nowOpen} onClose={() => setNowOpen(false)} />
       <Toasts toasts={toasts} />
     </div>
   );
 }
 
+type TabId = "home" | "library" | "search";
+
+function TabBar({ tab, onTab }: { tab: TabId; onTab: (t: TabId) => void }) {
+  const item = (id: TabId, label: string, Icon: (p: { className?: string }) => React.ReactElement) => (
+    <button
+      key={id}
+      onClick={() => onTab(id)}
+      aria-current={tab === id ? "page" : undefined}
+      className={`flex h-full flex-1 flex-col items-center justify-center gap-0.5 rounded-full text-[10px] font-semibold transition-colors ${
+        tab === id ? "bg-white/10 text-apple" : "text-label"
+      }`}
+    >
+      <Icon className="h-6 w-6" />
+      {label}
+    </button>
+  );
+  return (
+    <nav className="flex gap-2" aria-label="Sections">
+      <div className="wm-glass flex h-[62px] flex-1 items-stretch rounded-full p-1">
+        {item("home", "Home", HomeIcon)}
+        {item("library", "Library", LibraryIcon)}
+      </div>
+      {/* Search sits on its own at the trailing end, like Music. */}
+      <button
+        onClick={() => onTab("search")}
+        aria-label="Search"
+        aria-current={tab === "search" ? "page" : undefined}
+        className={`wm-glass flex h-[62px] w-[62px] items-center justify-center rounded-full ${tab === "search" ? "text-apple" : "text-label"}`}
+      >
+        <SearchIcon className="h-6 w-6" />
+      </button>
+    </nav>
+  );
+}
+
 /** The "bridge": the Spotify artwork flies across into the Apple Music player. */
 function bridge(track: Track, song: AppleSong) {
-  const target = document.getElementById("wm-now-art");
+  // Fly to whichever artwork is on screen: Now Playing if it's open, otherwise the MiniPlayer.
+  const target = ["wm-now-art", "wm-mini-art"]
+    .map((id) => document.getElementById(id))
+    .find((el) => {
+      const r = el?.getBoundingClientRect();
+      return r && r.height > 0 && r.top < window.innerHeight && r.bottom > 0;
+    });
   if (!target) return;
   const from = Array.from(document.querySelectorAll<HTMLElement>(`[data-track-art="${track.id}"]`)).find(
     (el) => el.getBoundingClientRect().height > 0,
@@ -501,8 +496,8 @@ function bridge(track: Track, song: AppleSong) {
     top: b.top,
     width: b.width,
     height: b.height,
-    borderRadius: 24,
-    boxShadow: "0 0 0 1px rgba(255,255,255,.2), 0 30px 80px rgba(250,45,72,.55)",
+    borderRadius: 10,
+    boxShadow: "0 0 0 1px rgba(255,255,255,.2), 0 20px 50px rgba(250,45,72,.45)",
     duration: 0.95,
     ease: "expo.inOut",
   })

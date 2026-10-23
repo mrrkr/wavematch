@@ -37,3 +37,30 @@ export const SpotifyLogo = ({ className = base }: P) => (
 export const AppleMusicLogo = ({ className = base }: P) => (
   <svg viewBox="0 0 24 24" fill="currentColor" className={className}><path d="M18.5 3.1 9.3 5a1 1 0 0 0-.8 1v9.4a3 3 0 1 0 1.8 2.75V9.6l7.4-1.5v5.3a3 3 0 1 0 1.8 2.75V4.08a1 1 0 0 0-1-.98Z" /></svg>
 );
+export const HomeIcon = ({ className = base }: P) => (
+  <svg viewBox="0 0 24 24" fill="currentColor" className={className}><path d="M11.3 2.7a1 1 0 0 1 1.4 0l8.6 8.2c.6.6.2 1.6-.7 1.6H19v7.3a1.7 1.7 0 0 1-1.7 1.7h-3.1v-5.4a1 1 0 0 0-1-1h-2.4a1 1 0 0 0-1 1v5.4H6.7A1.7 1.7 0 0 1 5 19.8v-7.3H3.4c-.9 0-1.3-1-.7-1.6z" /></svg>
+);
+export const LibraryIcon = ({ className = base }: P) => (
+  <svg viewBox="0 0 24 24" fill="currentColor" className={className}><rect x="3" y="3" width="3.2" height="18" rx="1.2" /><rect x="8.2" y="3" width="3.2" height="18" rx="1.2" /><path d="m14.3 4.4 1.6-.4a1.2 1.2 0 0 1 1.4.9l3.6 14.3a1.2 1.2 0 0 1-.9 1.4l-1.6.4a1.2 1.2 0 0 1-1.4-.9L13.4 5.8a1.2 1.2 0 0 1 .9-1.4Z" /></svg>
+);
+export const SearchIcon = ({ className = base }: P) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" className={className}><circle cx="10.5" cy="10.5" r="6.5" /><path d="m20 20-4.6-4.6" /></svg>
+);
+export const ChevronRight = ({ className = base }: P) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="m9 5 7 7-7 7" /></svg>
+);
+export const ChevronDown = ({ className = base }: P) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="m5 9 7 7 7-7" /></svg>
+);
+export const PhoneIcon = ({ className = base }: P) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className={className}><rect x="6" y="2" width="12" height="20" rx="3" /><path d="M11 18h2" /></svg>
+);
+export const HeartIcon = ({ className = base }: P) => (
+  <svg viewBox="0 0 24 24" fill="currentColor" className={className}><path d="M12 20.7s-8.5-5-8.5-11.1A4.9 4.9 0 0 1 12 6.4a4.9 4.9 0 0 1 8.5 3.2c0 6.1-8.5 11.1-8.5 11.1Z" /></svg>
+);
+export const ClockIcon = ({ className = base }: P) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" className={className}><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3.5 2" /></svg>
+);
+export const PlaylistIcon = ({ className = base }: P) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" className={className}><path d="M4 6h11M4 11h11M4 16h7" /><path d="M19 5v10.5" /><circle cx="17" cy="16" r="2.2" fill="currentColor" /></svg>
+);
