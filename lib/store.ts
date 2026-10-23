@@ -57,3 +57,15 @@ export async function takeJSON<T>(key: string): Promise<T | null> {
     return null;
   }
 }
+
+/** Sets a value only if the key is free. True if it was set. */
+export async function claimJSON(key: string, value: unknown, ttlSeconds: number): Promise<boolean> {
+  return (await command(["SET", key, JSON.stringify(value), "EX", ttlSeconds, "NX"])) === "OK";
+}
+
+/** Counts something per window (e.g. attempts per IP). Returns the count so far. */
+export async function countUp(key: string, windowSeconds: number): Promise<number> {
+  const n = Number(await command(["INCR", key])) || 0;
+  if (n === 1) await command(["EXPIRE", key, windowSeconds]);
+  return n;
+}

@@ -131,6 +131,7 @@ export default function Onboarding({
               <SpotifyLogo className="h-6 w-6 text-[#1db954]" /> Continue with Spotify
             </a>
             <GuestButton busy={guestBusy} onClick={guest} />
+            <CodeEntry onJoined={onGuest} />
             <p className="mt-3 text-center text-[13px] text-label3">Guest mode needs no sign-in: search songs and play them on your iPhone.</p>
           </>
         )}
@@ -157,6 +158,7 @@ export default function Onboarding({
                 Try Again
               </button>
               <GuestButton busy={guestBusy} onClick={guest} />
+              <CodeEntry onJoined={onGuest} />
               <button onClick={onSignOut} className="h-11 w-full rounded-[14px] text-[17px] text-apple transition active:bg-white/10">
                 Sign Out
               </button>
@@ -165,6 +167,62 @@ export default function Onboarding({
         )}
       </div>
     </main>
+  );
+}
+
+/** "Have a code?": joins a guest session started on another device (same iPhone, same songs). */
+function CodeEntry({ onJoined }: { onJoined: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const join = async (value: string) => {
+    if (!/^\d{4}$/.test(value) || busy) return;
+    setBusy(true);
+    setErr("");
+    const res = await fetch("/api/guest/join", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: value }) }).catch(() => null);
+    const d = await res?.json().catch(() => null);
+    setBusy(false);
+    if (res?.ok) return onJoined();
+    setErr(d?.error || "Couldn't connect. Try again.");
+  };
+  if (!open)
+    return (
+      <button onClick={() => setOpen(true)} className="mt-1 h-11 w-full rounded-[14px] text-[15px] text-label2 transition active:bg-white/10">
+        Have a code? Connect to it
+      </button>
+    );
+  return (
+    <div className="mt-3 w-full">
+      <label className="block text-center text-[13px] text-label2" htmlFor="wm-code">
+        Enter the 4-digit code shown on your other device
+      </label>
+      <div className="mt-2 flex gap-2">
+        <input
+          id="wm-code"
+          autoFocus
+          inputMode="numeric"
+          autoComplete="one-time-code"
+          maxLength={4}
+          value={code}
+          onChange={(e) => {
+            const v = e.target.value.replace(/\D/g, "").slice(0, 4);
+            setCode(v);
+            if (v.length === 4) join(v);
+          }}
+          placeholder="0000"
+          className="h-[50px] min-w-0 flex-1 rounded-[14px] bg-white/[0.08] text-center text-[24px] font-semibold tracking-[0.5em] outline-none ring-1 ring-white/10 placeholder:text-white/20 focus:ring-white/30"
+        />
+        <button
+          onClick={() => join(code)}
+          disabled={code.length !== 4 || busy}
+          className="flex h-[50px] w-24 items-center justify-center rounded-[14px] bg-white text-[17px] font-semibold text-black disabled:opacity-40"
+        >
+          {busy ? <Spinner className="h-5 w-5" /> : "Connect"}
+        </button>
+      </div>
+      {err && <p className="mt-2 text-center text-[14px] text-apple">{err}</p>}
+    </div>
   );
 }
 

@@ -7,7 +7,7 @@ import { Art, PlaylistPage, useList, type OnPlay, type RowState } from "./Librar
 import type { Playlist, Track } from "@/lib/client/types";
 import { getPlaylists, getRecentTracks, type Device } from "@/lib/client/spotifyApi";
 
-export type PhoneState = { connected: boolean; title: string | null; artist: string | null };
+export type PhoneState = { connected: boolean; title: string | null; artist: string | null; device: string | null };
 
 export default memo(function HomeView({
   onPlay,
@@ -119,7 +119,7 @@ function PhoneCard({ phone, onPhoneSync, idle }: { phone: PhoneState; onPhoneSyn
         <PhoneIcon className="h-6 w-6" />
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block text-[17px] font-semibold">{phone.connected ? "iPhone Connected" : "iPhone Sync"}</span>
+        <span className="block truncate text-[17px] font-semibold">{phone.connected ? phone.device || "iPhone Connected" : "iPhone Sync"}</span>
         <span className="block truncate text-[15px] text-label2">
           {phone.connected
             ? phone.title
@@ -138,6 +138,7 @@ export const GuestHome = memo(function GuestHome({
   onPlay,
   row,
   phone,
+  code,
   onPhoneSync,
   onSearch,
   account,
@@ -145,6 +146,7 @@ export const GuestHome = memo(function GuestHome({
   onPlay: OnPlay;
   row: RowState;
   phone: PhoneState;
+  code: string | null;
   onPhoneSync: () => void;
   onSearch: () => void;
   account: React.ReactNode;
@@ -169,14 +171,12 @@ export const GuestHome = memo(function GuestHome({
 
       <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-2">
         <PhoneCard phone={phone} onPhoneSync={onPhoneSync} idle="Ready for your songs." />
-        <div className="flex items-center gap-3 rounded-2xl bg-surface p-4">
-          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-black">
-            <SpotifyLogo className="h-7 w-7 text-spotify" />
-          </span>
+        <div className="flex items-center gap-4 rounded-2xl bg-surface p-4">
           <span className="min-w-0 flex-1 text-[15px] text-label2">
             <span className="block text-[17px] font-semibold text-white">Guest mode</span>
-            Search songs and they play in Apple Music on your iPhone.
+            {code ? "Your code. Enter it on another device to control this iPhone from there." : "Search songs and they play in Apple Music on your iPhone."}
           </span>
+          {code && <span className="shrink-0 text-[32px] font-bold tracking-[0.18em] tabular-nums">{code}</span>}
         </div>
       </div>
 

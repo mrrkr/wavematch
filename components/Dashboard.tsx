@@ -94,7 +94,16 @@ export default function Dashboard({
   const [queueNonce, setQueueNonce] = useState(0);
   const [manual, setManual] = useState<Manual | null>(null);
   const [song, setSong] = useState<AppleSong | null>(null);
-  const [phone, setPhone] = useState<PhoneState>({ connected: false, title: null, artist: null });
+  const [phone, setPhone] = useState<PhoneState>({ connected: false, title: null, artist: null, device: null });
+  // Guest mode: this session's 4-digit code, to join it from another device.
+  const [code, setCode] = useState<string | null>(null);
+  useEffect(() => {
+    if (!guest) return;
+    fetch("/api/guest", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((d) => setCode(d?.code ?? null))
+      .catch(() => {});
+  }, [guest]);
   const [similarBusy, setSimilarBusy] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [tab, setTabState] = useState<TabId>("home");
@@ -273,12 +282,14 @@ export default function Dashboard({
           .catch(() => null);
         if (stopped) return;
         if (s) {
-          if (s.connected && !phoneRef.current)
-            toast(guest ? "Your iPhone is connected. Songs you pick here play in Apple Music on it." : "Your iPhone is connected. Apple Music on it follows your Spotify.");
+          if (s.connected && !phoneRef.current) {
+            const name = s.device || "Your iPhone";
+            toast(guest ? `${name} is connected. Songs you pick here play in Apple Music on it.` : `${name} is connected. Apple Music on it follows your Spotify.`);
+          }
           setPhone((prev) =>
-            prev.connected === !!s.connected && prev.title === (s.title ?? null) && prev.artist === (s.artist ?? null)
+            prev.connected === !!s.connected && prev.title === (s.title ?? null) && prev.artist === (s.artist ?? null) && prev.device === (s.device ?? null)
               ? prev
-              : { connected: !!s.connected, title: s.title ?? null, artist: s.artist ?? null },
+              : { connected: !!s.connected, title: s.title ?? null, artist: s.artist ?? null, device: s.device ?? null },
           );
           if (s.configured === false) return; // no storage set up: nothing to show
         }
@@ -574,13 +585,13 @@ export default function Dashboard({
   const closeNow = useCallback(() => setNowOpen(false), []);
   const togglePanel = useCallback(() => setPanel((v) => !v), []);
 
-  const account = <Account user={user} guest={guest} onPhoneSync={onPhoneSync} onSignOut={onSignOut} />;
+  const account = <Account user={user} guest={guest} code={code} onPhoneSync={onPhoneSync} onSignOut={onSignOut} />;
   const openSearch = useCallback(() => setTab("search"), [setTab]);
 
   return (
     <div className="fixed inset-0 flex flex-col bg-black lg:gap-2 lg:p-2">
       <div className="flex min-h-0 flex-1 lg:gap-2">
-        {desktop && <Sidebar tab={tab} onTab={setTab} onOpen={openLibrary} phone={phone} onPhoneSync={onPhoneSync} guest={guest} />}
+        {desktop && <Sidebar tab={tab} onTab={setTab} onOpen={openLibrary} phone={phone} onPhoneSync={onPhoneSync} guest={guest} code={code} />}
 
         <div className="relative min-w-0 flex-1 overflow-hidden lg:rounded-lg lg:bg-[#121212]">
           <LiquidWave active={p.live} className="pointer-events-none absolute inset-x-0 bottom-0 h-[34vh] opacity-40 lg:h-[45%] lg:opacity-25" />
@@ -593,7 +604,7 @@ export default function Dashboard({
               <div className="mx-auto max-w-3xl lg:max-w-6xl">
                 {id === "home" &&
                   (guest ? (
-                    <GuestHome onPlay={play} row={row} phone={phone} onPhoneSync={onPhoneSync} onSearch={openSearch} account={account} />
+                    <GuestHome onPlay={play} row={row} phone={phone} code={code} onPhoneSync={onPhoneSync} onSearch={openSearch} account={account} />
                   ) : (
                     <HomeView onPlay={play} row={row} device={p.device} onDevices={openDevices} phone={phone} onPhoneSync={onPhoneSync} account={account} />
                   ))}
@@ -634,7 +645,19 @@ export default function Dashboard({
 
 /* ───────── Account menu ───────── */
 
-function Account({ user, guest, onPhoneSync, onSignOut }: { user: ConnectedUser; guest: boolean; onPhoneSync: () => void; onSignOut: () => void }) {
+function Account({
+  user,
+  guest,
+  code,
+  onPhoneSync,
+  onSignOut,
+}: {
+  user: ConnectedUser;
+  guest: boolean;
+  code: string | null;
+  onPhoneSync: () => void;
+  onSignOut: () => void;
+}) {
   const [menu, setMenu] = useState(false);
   return (
     <div className="relative">
@@ -652,6 +675,13 @@ function Account({ user, guest, onPhoneSync, onSignOut }: { user: ConnectedUser;
           <div className="truncate border-b border-sep px-4 py-3 text-[13px] text-label2">
             {guest ? "Guest mode: no Spotify sign-in" : `Signed in to Spotify as ${user.name}`}
           </div>
+          {guest && code && (
+            <div className="border-b border-sep px-4 py-3">
+              <div className="text-[13px] text-label2">Your code</div>
+              <div className="text-[28px] font-bold tracking-[0.2em] tabular-nums">{code}</div>
+              <div className="text-[13px] text-label2">Enter it on another device to control this iPhone from there.</div>
+            </div>
+          )}
           <button
             onClick={() => {
               setMenu(false);
@@ -719,6 +749,7 @@ const Sidebar = memo(function Sidebar({
   phone,
   onPhoneSync,
   guest,
+  code,
 }: {
   tab: TabId;
   onTab: (t: TabId) => void;
@@ -726,6 +757,7 @@ const Sidebar = memo(function Sidebar({
   phone: PhoneState;
   onPhoneSync: () => void;
   guest: boolean;
+  code: string | null;
 }) {
   // A guest has no Spotify library (nothing to load).
   const [playlists] = useList<Playlist>((o) => getPlaylists(o), "sidebar-playlists", guest);
@@ -760,6 +792,13 @@ const Sidebar = memo(function Sidebar({
         <div className="flex min-h-0 flex-1 flex-col rounded-lg bg-[#121212] p-5 text-[14px] text-label2">
           <span className="text-[15px] font-bold text-white">Guest mode</span>
           <span className="mt-1">Search any song and it plays in Apple Music on your iPhone. Sign in with Spotify for your library and Spotify&apos;s picks.</span>
+          {code && (
+            <span className="mt-4 rounded-lg bg-white/[0.06] p-3">
+              <span className="block text-[13px]">Your code</span>
+              <span className="block text-[26px] font-bold tracking-[0.2em] text-white tabular-nums">{code}</span>
+              <span className="block text-[13px]">Enter it on another device to control this iPhone from there.</span>
+            </span>
+          )}
           <a href="/api/auth/spotify/login" className="mt-4 inline-flex h-9 w-fit items-center gap-2 rounded-full bg-white px-4 text-[14px] font-bold text-black hover:scale-[1.03]">
             <SpotifyLogo className="h-4 w-4 text-[#1db954]" /> Sign in with Spotify
           </a>
@@ -802,7 +841,7 @@ const Sidebar = memo(function Sidebar({
           <PhoneIcon className="h-5 w-5" />
         </span>
         <span className="min-w-0">
-          <span className="block text-[14px] font-semibold">{phone.connected ? "iPhone Connected" : "iPhone Sync"}</span>
+          <span className="block truncate text-[14px] font-semibold">{phone.connected ? phone.device || "iPhone Connected" : "iPhone Sync"}</span>
           <span className="block truncate text-[12px] text-label2">
             {phone.connected
               ? phone.title

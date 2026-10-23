@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { API, limitedFor, noteLimit, refresh } from "@/lib/spotify";
 import { readGuestPhoneKey, readPhoneKey } from "@/lib/phone";
 import { guestUser, validGuestId } from "@/lib/guest";
+import { guestCode } from "@/lib/guestCode";
 import { getManyJSON, setJSON, takeJSON } from "@/lib/store";
 import { bumpKey, controlKey, type Control, commandKey, countryOf, phoneSong, presenceKey, trackFromSpotify, type Command, type Presence } from "@/lib/phoneSong";
 
@@ -52,8 +53,10 @@ export async function GET(req: NextRequest) {
 
 async function poll(req: NextRequest) {
   const bearer = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "").trim();
+  // The iPhone's name, e.g. "Rohit's iPhone 15 Pro Max", shown on the website.
+  const device = (req.headers.get("x-wavematch-device") || "").replace(/[\u0000-\u001f]/g, "").trim().slice(0, 60) || null;
   const guest = readGuestPhoneKey(bearer);
-  if (guest) return guestPoll(guest, req.headers.get("x-wavematch-last") || "");
+  if (guest) return guestPoll(guest, req.headers.get("x-wavematch-last") || "", device);
   const refreshToken = readPhoneKey(bearer);
   if (!refreshToken) return stop("This shortcut isn't linked. Open WaveMatch on your iPhone, tap the phone button and install it again.");
   const id = crypto.createHash("sha256").update(refreshToken).digest("hex");
@@ -140,17 +143,22 @@ async function poll(req: NextRequest) {
   // Let the website know this iPhone is connected (every 20s, or when the song changes).
   if (out.title) Object.assign(c, { title: out.title, artist: out.artist });
   if (user && (Date.now() - (c.seenAt ?? 0) > 20_000 || c.seenSong !== out.song)) {
-    const presence: Presence = { at: Date.now(), title: out.song ? c.title ?? null : null, artist: out.song ? c.artist ?? null : null };
+    const presence: Presence = { at: Date.now(), title: out.song ? c.title ?? null : null, artist: out.song ? c.artist ?? null : null, device };
     Object.assign(c, { seenAt: Date.now(), seenSong: out.song });
     await setJSON(presenceKey(user), presence, 60).catch(() => {});
   }
 
+  // Shown once when the shortcut starts.
+  out.hello = track
+    ? "Connected to your Spotify. Starting what it's playing in Apple Music. Keep this shortcut running."
+    : "Connected to your Spotify, but nothing is playing there. Play a song in Spotify and it starts here. Keep this shortcut running.";
   return NextResponse.json(out);
 }
 
 // Guest mode: no Spotify. The iPhone plays whatever the website picked, and follows its Play/Pause.
 const guestSeen = new Map<string, { at: number; song: string }>();
-async function guestPoll(id: string, last: string) {
+const guestCodes = new Map<string, string>();
+async function guestPoll(id: string, last: string, device: string | null) {
   if (!validGuestId(id)) return stop("This shortcut isn't linked. Open WaveMatch on your iPhone, tap the phone button and install it again.");
   const user = guestUser(id);
   const [cmd] = (await getManyJSON([commandKey(user)]).catch(() => [null])) as [Command | null];
@@ -160,8 +168,14 @@ async function guestPoll(id: string, last: string) {
   const seen = guestSeen.get(user);
   if (!seen || Date.now() - seen.at > 20_000 || seen.song !== out.song) {
     guestSeen.set(user, { at: Date.now(), song: out.song });
-    const presence: Presence = { at: Date.now(), title: cmd?.title ?? null, artist: cmd?.artist ?? null };
+    const presence: Presence = { at: Date.now(), title: cmd?.title ?? null, artist: cmd?.artist ?? null, device };
     await setJSON(presenceKey(user), presence, 60).catch(() => {});
+  }
+  if (!last) {
+    // First check-in: say which guest session this is, and its code for other devices.
+    const code = guestCodes.get(user) ?? (await guestCode(id).catch(() => null));
+    if (code) guestCodes.set(user, code);
+    out.hello = `Connected to WaveMatch guest mode${code ? `, code ${code}` : ""}. Pick songs on WaveMatch${code ? ` (enter ${code} on any other device)` : ""} and they play here. Keep this shortcut running.`;
   }
   return NextResponse.json(out);
 }

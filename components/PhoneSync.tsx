@@ -54,6 +54,14 @@ export default function PhoneSync({ query, guest = false, onClose }: { query: st
 
   // Guest mode: no Spotify approval, the key comes straight from WaveMatch.
   const [guestErr, setGuestErr] = useState("");
+  const [code, setCode] = useState<string | null>(null);
+  useEffect(() => {
+    if (!guest) return;
+    fetch("/api/guest", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((d) => setCode(d?.code ?? null))
+      .catch(() => {});
+  }, [guest]);
   const [guestBusy, setGuestBusy] = useState(false);
   async function guestKey() {
     setGuestBusy(true);
@@ -155,6 +163,15 @@ export default function PhoneSync({ query, guest = false, onClose }: { query: st
             </p>
           </div>
         </div>
+
+        {guest && code && (
+          <div className="mb-4 flex items-center justify-between gap-3 rounded-2xl bg-white/5 p-3">
+            <span className="text-sm text-white/70">
+              Your code. The shortcut shows it too. Enter it on another device to control this iPhone from there.
+            </span>
+            <span className="shrink-0 text-[28px] font-bold tracking-[0.18em] tabular-nums">{code}</span>
+          </div>
+        )}
 
         {loading ? (
           <div className="flex justify-center py-6">

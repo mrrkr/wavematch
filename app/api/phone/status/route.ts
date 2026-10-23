@@ -13,5 +13,11 @@ export async function GET() {
   if (!user) return NextResponse.json({ configured: true, connected: false }, { status: 401 });
   const p = await getJSON<Presence>(presenceKey(user)).catch(() => null);
   const connected = !!p && Date.now() - p.at < 45_000;
-  return NextResponse.json({ configured: true, connected, title: connected ? p!.title : null, artist: connected ? p!.artist : null });
+  return NextResponse.json({
+    configured: true,
+    connected,
+    title: connected ? p!.title : null,
+    artist: connected ? p!.artist : null,
+    device: connected ? p!.device ?? null : null,
+  });
 }

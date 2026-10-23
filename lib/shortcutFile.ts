@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { appUrl } from "./spotify";
 import { SHORTCUT_TEMPLATE } from "./shortcutTemplate";
-import { readPhoneKey } from "./phone";
+import { readGuestPhoneKey, readPhoneKey } from "./phone";
 
 // iOS only imports signed shortcuts, and signing normally needs a Mac. RoutineHub's HubSign
 // service (also used by the Cherri compiler) signs it for us. Each copy carries its owner's
@@ -32,7 +32,7 @@ async function signed(origin: string, key: string): Promise<Buffer> {
 
 /** Responds with the signed shortcut for `key`. iOS opens it from Safari's downloads into Shortcuts. */
 export async function shortcutResponse(req: NextRequest, key: string) {
-  if (!readPhoneKey(key)) {
+  if (!readPhoneKey(key) && !readGuestPhoneKey(key)) {
     return NextResponse.json({ error: "Open WaveMatch on your iPhone and tap the phone button to get your shortcut." }, { status: 400 });
   }
   try {

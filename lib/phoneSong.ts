@@ -53,6 +53,6 @@ export const bumpKey = (user: string) => `wm:bump:${user}`;
 export const controlKey = (user: string) => `wm:ctl:${user}`;
 export type Control = { action: "pause" | "play"; at: number };
 
-export type Presence = { at: number; title: string | null; artist: string | null };
+export type Presence = { at: number; title: string | null; artist: string | null; device?: string | null };
 // A song sent from the website. It wins until Spotify moves to a different track.
 export type Command = PhoneSong & { spotifyId: string | null; at: number };

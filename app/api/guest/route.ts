@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { foreignOrigin } from "@/lib/http";
 import { cookieOptions } from "@/lib/session";
-import { GUEST_COOKIE, newGuestId, validGuestId } from "@/lib/guest";
+import { GUEST_COOKIE, guestId, newGuestId, validGuestId } from "@/lib/guest";
+import { guestCode } from "@/lib/guestCode";
 
 export const dynamic = "force-dynamic";
 
@@ -14,4 +15,12 @@ export async function POST(req: NextRequest) {
   const res = NextResponse.json({ ok: true });
   res.cookies.set(GUEST_COOKIE, validGuestId(id) ? id : newGuestId(), cookieOptions);
   return res;
+}
+
+// This guest's 4-digit code, to join from another device.
+export async function GET() {
+  const id = await guestId();
+  if (!id) return NextResponse.json({ error: "Not a guest." }, { status: 401 });
+  const code = await guestCode(id).catch(() => null);
+  return NextResponse.json({ code }, { headers: { "Cache-Control": "no-store" } });
 }

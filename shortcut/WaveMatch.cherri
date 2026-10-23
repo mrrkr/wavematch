@@ -11,21 +11,25 @@
 #include 'actions/music'
 #include 'actions/web'
 #include 'actions/text'
+#include 'actions/device'
 
-// Filled in per person at download: their encrypted Spotify key for this shortcut.
+// Filled in per person at download: their encrypted key for this shortcut (Spotify or guest).
 @key = "__WAVEMATCH_KEY__"
-if @key !contains "wmp." {
+if @key !contains "wm" {
     alert("This shortcut isn't linked. Open WaveMatch on your iPhone, tap the phone button and install it again.", "WaveMatch")
     stop()
 }
 const api = "__WAVEMATCH_ORIGIN__/api/phone"
+// Shown on the website, e.g. "Rohit's iPhone 15 Pro Max".
+const device = getDeviceDetail("Device Name")
 
 @last = ""
 @first = "yes"
 repeat i for 5000 {
     const res = downloadURL(api, {
         "Authorization": "Bearer {@key}",
-        "X-WaveMatch-Last": "{@last}"
+        "X-WaveMatch-Last": "{@last}",
+        "X-WaveMatch-Device": "{device}"
     })
     const data = getDictionary(res)
 
@@ -51,13 +55,11 @@ repeat i for 5000 {
     @s = "{song}"
 
     // Every step says what happened, so it's clear where things stop.
+    // The server says what this connection is (Spotify, or a guest code to enter on other devices).
     if @first == "yes" {
         @first = "no"
-        if @s contains ":" {
-            showNotification("Connected to your Spotify. Starting what it's playing in Apple Music. Keep this shortcut running.", "WaveMatch is on")
-        } else {
-            showNotification("Connected to your Spotify, but nothing is playing there. Play a song in Spotify and it starts here. Keep this shortcut running.", "WaveMatch is on")
-        }
+        const hello = getValue(data, "hello")
+        showNotification("{hello}", "WaveMatch is on")
     }
     if @s != @last {
         if @s contains ":" {
