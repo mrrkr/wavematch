@@ -7,7 +7,7 @@ import { DesktopBar, DevicePicker, LiquidWave, MiniPlayer, NowPlaying, NowPlayin
 import Toasts, { type Toast } from "./Toasts";
 import { ClockIcon, HeartIcon, HomeIcon, LibraryIcon, PhoneIcon, SearchIcon, SpotifyLogo } from "./Icons";
 import { guestSimilar, rememberGuestPlay } from "@/lib/client/guestApi";
-import type { ConnectedUser } from "./Onboarding";
+import { CodeEntry, type ConnectedUser } from "./Onboarding";
 import type { AppleSong, Playlist, Track } from "@/lib/client/types";
 import { resolveOnApple } from "@/lib/client/match";
 import {
@@ -799,6 +799,7 @@ const Sidebar = memo(function Sidebar({
               <span className="block text-[13px]">Enter it on another device to control this iPhone from there.</span>
             </span>
           )}
+          <CodeEntry onJoined={() => window.location.reload()} label="Connect to another device's code" />
           <a href="/api/auth/spotify/login" className="mt-4 inline-flex h-9 w-fit items-center gap-2 rounded-full bg-white px-4 text-[14px] font-bold text-black hover:scale-[1.03]">
             <SpotifyLogo className="h-4 w-4 text-[#1db954]" /> Sign in with Spotify
           </a>

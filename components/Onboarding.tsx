@@ -171,7 +171,7 @@ export default function Onboarding({
 }
 
 /** "Have a code?": joins a guest session started on another device (same iPhone, same songs). */
-function CodeEntry({ onJoined }: { onJoined: () => void }) {
+export function CodeEntry({ onJoined, label = "Have a code? Connect to it" }: { onJoined: () => void; label?: string }) {
   const [open, setOpen] = useState(false);
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
@@ -189,7 +189,7 @@ function CodeEntry({ onJoined }: { onJoined: () => void }) {
   if (!open)
     return (
       <button onClick={() => setOpen(true)} className="mt-1 h-11 w-full rounded-[14px] text-[15px] text-label2 transition active:bg-white/10">
-        Have a code? Connect to it
+        {label}
       </button>
     );
   return (

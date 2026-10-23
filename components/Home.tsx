@@ -3,6 +3,7 @@
 import { memo, useEffect, useState } from "react";
 import { ChevronRight, PhoneIcon, SearchIcon, SpotifyLogo } from "./Icons";
 import { guestPlayed } from "@/lib/client/guestApi";
+import { CodeEntry } from "./Onboarding";
 import { Art, PlaylistPage, useList, type OnPlay, type RowState } from "./Library";
 import type { Playlist, Track } from "@/lib/client/types";
 import { getPlaylists, getRecentTracks, type Device } from "@/lib/client/spotifyApi";
@@ -178,6 +179,11 @@ export const GuestHome = memo(function GuestHome({
           </span>
           {code && <span className="shrink-0 text-[32px] font-bold tracking-[0.18em] tabular-nums">{code}</span>}
         </div>
+      </div>
+
+      {/* Already set up the iPhone from another device? Use that device's code here. */}
+      <div className="mt-3 rounded-2xl bg-surface px-4 py-2 lg:max-w-md">
+        <CodeEntry onJoined={() => window.location.reload()} label="Connect to another device's code" />
       </div>
 
       {played.length > 0 && (
