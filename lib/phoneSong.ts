@@ -53,6 +53,19 @@ export const bumpKey = (user: string) => `wm:bump:${user}`;
 export const controlKey = (user: string) => `wm:ctl:${user}`;
 export type Control = { action: "pause" | "play"; at: number };
 
-export type Presence = { at: number; title: string | null; artist: string | null; device?: string | null };
+export type Presence = { at: number; title: string | null; artist: string | null; device?: string | null; trackId?: string | null };
 // A song sent from the website. It wins until Spotify moves to a different track.
-export type Command = PhoneSong & { spotifyId: string | null; at: number };
+export type Command = PhoneSong & {
+  spotifyId: string | null;
+  at: number;
+  /** WaveMatch's id for this song, so the website knows which one the iPhone is on. */
+  trackId?: string;
+  /** Guest mode: the song after this one, queued in Apple Music's Up Next on the iPhone so its
+   *  lock-screen Next button (or the song ending) goes there. */
+  up?: string;
+  upQuery?: string;
+  upAppleTitle?: string;
+  upTitle?: string;
+  upArtist?: string;
+  upTrackId?: string;
+};

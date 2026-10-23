@@ -19,5 +19,6 @@ export async function GET() {
     title: connected ? p!.title : null,
     artist: connected ? p!.artist : null,
     device: connected ? p!.device ?? null : null,
+    trackId: connected ? p!.trackId ?? null : null,
   });
 }

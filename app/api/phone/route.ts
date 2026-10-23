@@ -4,6 +4,7 @@ import { API, limitedFor, noteLimit, refresh } from "@/lib/spotify";
 import { readGuestPhoneKey, readPhoneKey } from "@/lib/phone";
 import { guestUser, validGuestId } from "@/lib/guest";
 import { guestCode } from "@/lib/guestCode";
+import { normalize } from "@/lib/matchCore";
 import { getManyJSON, setJSON, takeJSON } from "@/lib/store";
 import { bumpKey, controlKey, type Control, commandKey, countryOf, phoneSong, presenceKey, trackFromSpotify, type Command, type Presence } from "@/lib/phoneSong";
 
@@ -56,7 +57,9 @@ async function poll(req: NextRequest) {
   // The iPhone's name, e.g. "Rohit's iPhone 15 Pro Max", shown on the website.
   const device = (req.headers.get("x-wavematch-device") || "").replace(/[\u0000-\u001f]/g, "").trim().slice(0, 60) || null;
   const guest = readGuestPhoneKey(bearer);
-  if (guest) return guestPoll(guest, req.headers.get("x-wavematch-last") || "", device);
+  // The title Apple Music is playing right now (to notice when it moved on to the queued song).
+  const playingTitle = (req.headers.get("x-wavematch-now") || "").trim().slice(0, 300);
+  if (guest) return guestPoll(guest, req.headers.get("x-wavematch-last") || "", device, playingTitle);
   const refreshToken = readPhoneKey(bearer);
   if (!refreshToken) return stop("This shortcut isn't linked. Open WaveMatch on your iPhone, tap the phone button and install it again.");
   const id = crypto.createHash("sha256").update(refreshToken).digest("hex");
@@ -158,17 +161,44 @@ async function poll(req: NextRequest) {
 // Guest mode: no Spotify. The iPhone plays whatever the website picked, and follows its Play/Pause.
 const guestSeen = new Map<string, { at: number; song: string }>();
 const guestCodes = new Map<string, string>();
-async function guestPoll(id: string, last: string, device: string | null) {
+async function guestPoll(id: string, last: string, device: string | null, playingTitle: string) {
   if (!validGuestId(id)) return stop("This shortcut isn't linked. Open WaveMatch on your iPhone, tap the phone button and install it again.");
   const user = guestUser(id);
-  const [cmd] = (await getManyJSON([commandKey(user)]).catch(() => [null])) as [Command | null];
-  const out: Record<string, string> = !cmd ? { song: "" } : last === cmd.song ? { song: cmd.song } : { ...cmd, spotifyId: "", at: "" };
+  let [cmd] = (await getManyJSON([commandKey(user)]).catch(() => [null])) as [Command | null];
+  let already = false;
+  // Apple Music moved on to the queued song by itself (Next on the lock screen, or the song
+  // ended): that's now the current song, and the website follows.
+  if (cmd?.up && last === cmd.song && playingTitle && sameTitle(playingTitle, cmd.upAppleTitle) && !sameTitle(playingTitle, cmd.apple_title)) {
+    cmd = {
+      ...cmd,
+      song: cmd.up,
+      query: cmd.upQuery ?? "",
+      apple_title: cmd.upAppleTitle ?? "",
+      url: "",
+      title: cmd.upTitle ?? "",
+      artist: cmd.upArtist ?? "",
+      trackId: cmd.upTrackId,
+      at: Date.now(),
+      up: undefined,
+      upQuery: undefined,
+      upAppleTitle: undefined,
+      upTitle: undefined,
+      upArtist: undefined,
+      upTrackId: undefined,
+    };
+    await setJSON(commandKey(user), cmd, 6 * 60 * 60).catch(() => {});
+    already = true;
+  }
+  const out: Record<string, string> = !cmd ? { song: "" } : last === cmd.song && !already ? { song: cmd.song } : { ...strings(cmd) };
+  if (already) out.already = "yes"; // the iPhone is playing it already: don't start it again
+  // What to queue after it (the shortcut adds it to Up Next once).
+  if (cmd?.up) Object.assign(out, { up: cmd.up, upQuery: cmd.upQuery ?? "" });
   const ctl = await takeJSON<Control>(controlKey(user)).catch(() => null);
   if (ctl && Date.now() - ctl.at < 60_000) out.ctl = ctl.action;
   const seen = guestSeen.get(user);
-  if (!seen || Date.now() - seen.at > 20_000 || seen.song !== out.song) {
+  if (already || !seen || Date.now() - seen.at > 20_000 || seen.song !== out.song) {
     guestSeen.set(user, { at: Date.now(), song: out.song });
-    const presence: Presence = { at: Date.now(), title: cmd?.title ?? null, artist: cmd?.artist ?? null, device };
+    const presence: Presence = { at: Date.now(), title: cmd?.title ?? null, artist: cmd?.artist ?? null, device, trackId: cmd?.trackId ?? null };
     await setJSON(presenceKey(user), presence, 60).catch(() => {});
   }
   if (!last) {
@@ -178,6 +208,15 @@ async function guestPoll(id: string, last: string, device: string | null) {
     out.hello = `Connected to WaveMatch guest mode${code ? `, code ${code}` : ""}. Pick songs on WaveMatch${code ? ` (enter ${code} on any other device)` : ""} and they play here. Keep this shortcut running.`;
   }
   return NextResponse.json(out);
+}
+
+const sameTitle = (a?: string | null, b?: string | null) => !!a && !!b && normalize(a) === normalize(b);
+
+/** The shortcut reads every field as text. */
+function strings(cmd: Command): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(cmd)) if (typeof v === "string") out[k] = v;
+  return out;
 }
 
 const SIGNED_OUT = "Spotify signed this shortcut out. Open WaveMatch on your iPhone, tap the phone button and install it again.";

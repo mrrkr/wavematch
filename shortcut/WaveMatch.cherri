@@ -24,12 +24,17 @@ const api = "__WAVEMATCH_ORIGIN__/api/phone"
 const device = getDeviceDetail("Device Name")
 
 @last = ""
+@lastUp = ""
 @first = "yes"
 repeat i for 5000 {
+    // What Apple Music is playing now, so WaveMatch notices Next on the lock screen.
+    const current = getCurrentSong()
+    const nowTitle = getMusicDetail(current, "Title")
     const res = downloadURL(api, {
         "Authorization": "Bearer {@key}",
         "X-WaveMatch-Last": "{@last}",
-        "X-WaveMatch-Device": "{device}"
+        "X-WaveMatch-Device": "{device}",
+        "X-WaveMatch-Now": "{nowTitle}"
     })
     const data = getDictionary(res)
 
@@ -64,19 +69,44 @@ repeat i for 5000 {
     if @s != @last {
         if @s contains ":" {
             @last = @s
-            const query = getValue(data, "query")
-            const title = getValue(data, "title")
-            const artist = getValue(data, "artist")
-            const found = rawAction("is.workflow.actions.searchitunes", {
-                "WFSearchTerm": "{query}",
+            const already = getValue(data, "already")
+            @a = "{already}"
+            // "already": Apple Music moved on to this song by itself; nothing to start.
+            if @a != "yes" {
+                // Starting a song replaces Apple Music's Up Next, so queue the next one again after.
+                @lastUp = ""
+                const query = getValue(data, "query")
+                const title = getValue(data, "title")
+                const artist = getValue(data, "artist")
+                const found = rawAction("is.workflow.actions.searchitunes", {
+                    "WFSearchTerm": "{query}",
+                    "WFItemLimit": 1
+                })
+                if found {
+                    // Plays in the background: the Apple Music app never opens.
+                    playMusic(found)
+                } else {
+                    showNotification("Apple Music didn't find {title} by {artist}. Pick another song.", "Not found")
+                }
+            }
+        }
+    }
+
+    // Guest mode: the song after this one goes in Apple Music's Up Next, so Next on the lock
+    // screen (or the song ending) plays it.
+    const up = getValue(data, "up")
+    @u = "{up}"
+    if @u != @lastUp {
+        if @u contains ":" {
+            @lastUp = @u
+            const upQuery = getValue(data, "upQuery")
+            const upFound = rawAction("is.workflow.actions.searchitunes", {
+                "WFSearchTerm": "{upQuery}",
                 "WFItemLimit": 1
             })
-            if found {
-                // Plays in the background: the Apple Music app never opens.
-                playMusic(found)
-                showNotification("{artist}", "Now playing: {title}")
-            } else {
-                showNotification("Apple Music didn't find {title} by {artist}. Play another song in Spotify.", "Not found")
+            if upFound {
+                clearUpNext()
+                playNext(upFound)
             }
         }
     }

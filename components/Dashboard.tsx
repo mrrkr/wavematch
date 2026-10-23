@@ -286,6 +286,15 @@ export default function Dashboard({
             const name = s.device || "Your iPhone";
             toast(guest ? `${name} is connected. Songs you pick here play in Apple Music on it.` : `${name} is connected. Apple Music on it follows your Spotify.`);
           }
+          // Guest mode: the iPhone moved on to the queued song by itself (its Next button, or the
+          // song ended). Follow it here, and queue the one after.
+          const m = manualRef.current;
+          if (guest && m && s.trackId && m.tracks[m.index + 1]?.id === s.trackId) {
+            const index = m.index + 1;
+            setManual({ ...m, index, playing: true, at: Date.now(), pos: 0 });
+            sendRef.current(m.tracks[index], m.tracks[index + 1], true);
+            if (guest) rememberGuestPlay(m.tracks[index]);
+          }
           setPhone((prev) =>
             prev.connected === !!s.connected && prev.title === (s.title ?? null) && prev.artist === (s.artist ?? null) && prev.device === (s.device ?? null)
               ? prev
@@ -306,17 +315,22 @@ export default function Dashboard({
   const phoneControl = (action: "pause" | "play") =>
     fetch("/api/phone/control", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action }) }).catch(() => null);
 
+  /** `next` (guest mode) is queued in Apple Music's Up Next, so Next on the iPhone goes there.
+   *  `keep`: the iPhone is already on `track`; only update what's queued after it. */
   const sendToPhone = useCallback(
-    async (track: Track) => {
+    async (track: Track, next?: Track | null, keep = false) => {
       const res = await fetch("/api/phone/send", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ track }),
+        body: JSON.stringify({ track, next: next ?? null, keep }),
       }).catch(() => null);
       if (!res?.ok) toast("Couldn't reach your iPhone. Is WaveMatch Sync running?", "error");
     },
     [toast],
   );
+
+  const sendRef = useRef(sendToPhone);
+  sendRef.current = sendToPhone;
 
   /* ───────── Actions ───────── */
 
@@ -347,7 +361,7 @@ export default function Dashboard({
 
   const startManual = (tracks: Track[], index: number) => {
     setManual({ tracks, index, playing: true, at: Date.now(), pos: 0 });
-    sendToPhone(tracks[index]);
+    sendToPhone(tracks[index], guest ? tracks[index + 1] : null);
     if (guest) rememberGuestPlay(tracks[index]);
   };
 
@@ -356,10 +370,12 @@ export default function Dashboard({
     const t = manual?.playing ? manual.tracks[manual.index] : null;
     if (!manual || !t?.durationMs || manual.index + 1 >= manual.tracks.length) return;
     const left = t.durationMs - manual.pos - (Date.now() - manual.at);
-    // A little extra: the iPhone starts each song a few seconds after it's picked here.
-    const timer = setTimeout(() => implRef.current.next(), Math.max(1000, left + 3000));
+    // A little extra: the iPhone starts each song a few seconds after it's picked here. In guest
+    // mode the iPhone moves on by itself (the next song is in its Up Next) and this page follows,
+    // so this is only a fallback.
+    const timer = setTimeout(() => implRef.current.next(), Math.max(1000, left + (guest ? 25_000 : 3000)));
     return () => clearTimeout(timer);
-  }, [manual]);
+  }, [manual, guest]);
 
   const play: OnPlay = useCallback(
     async (tracks, i, _label, opts) => {
@@ -462,6 +478,7 @@ export default function Dashboard({
         setSimilarBusy(false);
         if (!more.length) return toast("Couldn't find more songs like this one. Try searching instead.", "error");
         setManual((cur) => (cur ? { ...cur, tracks: [...cur.tracks.slice(0, cur.index + 1), ...more] } : cur));
+        sendToPhone(t, more[0], true); // the iPhone's Up Next changes too
         toast(`Added ${more.length} songs by ${t.artists[0]} to Up Next.`);
         return;
       }
