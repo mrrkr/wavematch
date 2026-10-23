@@ -112,10 +112,10 @@ export default function PhoneSync({ query, onClose }: { query: string; onClose: 
                 Whatever plays on Spotify starts in Apple Music.
               </li>
             </ol>
-            <a href={fileUrl} download="WaveMatch-Sync.shortcut" className="btn w-full justify-center bg-apple py-3 text-sm text-white">
+            <a href={fileUrl} target="_blank" rel="noopener" className="btn w-full justify-center bg-apple py-3 text-sm text-white">
               Download shortcut
             </a>
-            <p className="mt-3 text-center text-xs text-white/50">Do this in Safari, not the home-screen app.</p>
+            <p className="mt-3 text-center text-xs text-white/50">The download opens in its own Safari page, so WaveMatch stays right here.</p>
           </>
         )}
 

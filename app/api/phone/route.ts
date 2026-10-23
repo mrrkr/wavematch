@@ -2,92 +2,83 @@ import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { API, refresh } from "@/lib/spotify";
 import { readPhoneKey } from "@/lib/phone";
-import { best, normalize } from "@/lib/matchCore";
-import { searchItunes } from "@/lib/client/itunes";
-import type { Track } from "@/lib/client/types";
+import { getJSON, setJSON } from "@/lib/store";
+import { commandKey, countryOf, phoneSong, presenceKey, trackFromSpotify, type Command, type Presence } from "@/lib/phoneSong";
 
 export const dynamic = "force-dynamic";
 
-// Polled every few seconds by the WaveMatch Sync shortcut. Returns what Spotify is playing,
-// already matched to Apple Music:
-//   song   "<spotify id>:<apple id>" (changes when the track changes; "" when nothing is playing)
-//   query  "<title> <artist>" as Apple names it, for the shortcut's Search iTunes Store step
-//   apple_title / url  Apple's title (to check what's playing) and the song's Apple Music link
-//   stop   "yes" (with message) when the shortcut should quit
+// Polled every few seconds by the WaveMatch Sync shortcut. Returns the song the iPhone should
+// play (see PhoneSong in lib/phoneSong.ts): a song picked on the website, otherwise whatever
+// Spotify is playing. Also tells the website the iPhone is connected. `stop: "yes"` (with a
+// message) tells the shortcut to quit.
 const stop = (message: string) => NextResponse.json({ stop: "yes", message });
 
-// Access tokens per phone key, reused while this server instance stays warm.
-const tokens = new Map<string, { token: string; expiresAt: number }>();
+// Per phone key, while this server instance stays warm: access token, Spotify user id, and
+// when we last told the website this iPhone is connected.
+type Entry = { token?: string; expiresAt?: number; user?: string; seenAt?: number; seenSong?: string; title?: string; artist?: string };
+const cache = new Map<string, Entry>();
 
-async function accessToken(refreshToken: string, force = false): Promise<string> {
-  const id = crypto.createHash("sha256").update(refreshToken).digest("hex");
-  const hit = tokens.get(id);
-  if (hit && !force && hit.expiresAt - Date.now() > 60_000) return hit.token;
+async function accessToken(id: string, refreshToken: string, force = false): Promise<string> {
+  const c = cache.get(id) ?? {};
+  if (c.token && !force && (c.expiresAt ?? 0) - Date.now() > 60_000) return c.token;
   const s = await refresh({ accessToken: "", refreshToken, expiresAt: 0 }, true);
-  tokens.set(id, { token: s.accessToken, expiresAt: s.expiresAt });
+  cache.set(id, { ...c, token: s.accessToken, expiresAt: s.expiresAt });
   return s.accessToken;
 }
 
 export async function GET(req: NextRequest) {
   const refreshToken = readPhoneKey((req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "").trim());
-  if (!refreshToken) return stop("This shortcut isn't linked. Open WaveMatch on your iPhone, tap \"iPhone sync\" and install it again.");
+  if (!refreshToken) return stop("This shortcut isn't linked. Open WaveMatch on your iPhone, tap the phone button and install it again.");
+  const id = crypto.createHash("sha256").update(refreshToken).digest("hex");
 
-  const nowPlaying = (token: string) =>
-    fetch(`${API}/me/player/currently-playing`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
+  const spotify = (token: string, path: string) =>
+    fetch(`${API}/${path}`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
+  const call = async (path: string) => {
+    const res = await spotify(await accessToken(id, refreshToken), path);
+    return res.status === 401 ? spotify(await accessToken(id, refreshToken, true), path) : res;
+  };
 
   let res: Response;
   try {
-    res = await nowPlaying(await accessToken(refreshToken));
-    if (res.status === 401) res = await nowPlaying(await accessToken(refreshToken, true));
+    res = await call("me/player/currently-playing");
   } catch {
-    return stop("Spotify signed this shortcut out. Open WaveMatch on your iPhone, tap \"iPhone sync\" and install it again.");
+    return stop("Spotify signed this shortcut out. Open WaveMatch on your iPhone, tap the phone button and install it again.");
   }
-
-  const out: Record<string, string> = { song: "" };
   if (res.status === 403) {
     return stop("Spotify blocked this account. It must be on the app's User Management list, and the app owner needs Premium.");
   }
-  if (res.status === 204 || !res.ok) return NextResponse.json(out);
 
-  const data = await res.json().catch(() => null);
-  const item = data?.item;
-  if (!data?.is_playing || item?.type !== "track" || !item.id) return NextResponse.json(out);
-
-  // Same track as last time: skip the Apple lookup.
+  const data = res.status === 200 ? await res.json().catch(() => null) : null;
+  const track = data?.is_playing ? trackFromSpotify(data.item) : null;
+  const c = cache.get(id) ?? {};
+  if (!c.user) {
+    const me = await call("me").then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    c.user = me?.id;
+    cache.set(id, c);
+  }
+  const user = c.user;
   const last = req.headers.get("x-wavematch-last") || "";
-  if (last.startsWith(`${item.id}:`)) {
-    out.song = last;
-    return NextResponse.json(out);
+
+  // A song picked on the website wins until Spotify moves to another track.
+  const cmd = user ? await getJSON<Command>(commandKey(user)).catch(() => null) : null;
+  const picked = cmd && cmd.spotifyId === (track?.id ?? null) ? cmd : null;
+
+  let out: Record<string, string> = { song: "" };
+  if (picked) {
+    out = last === picked.song ? { song: picked.song } : { ...picked, spotifyId: "", at: "" };
+  } else if (track) {
+    // Same track as last time: skip the Apple lookup.
+    out = last.startsWith(`${track.id}:`) ? { song: last } : { ...(await phoneSong(track, countryOf(req.headers))) };
   }
 
-  const track: Track = {
-    id: item.id,
-    name: item.name,
-    artists: (item.artists || []).map((a: any) => a.name),
-    album: item.album?.name ?? "",
-    artwork: null,
-    durationMs: item.duration_ms ?? 0,
-    isrc: null,
-  };
-  const country = (req.headers.get("x-vercel-ip-country") || "us").toLowerCase();
-  let hit = null;
-  try {
-    hit =
-      best(track, await searchItunes(`${normalize(track.name)} ${normalize(track.artists[0] || "")}`.trim(), 10, country), 0.62) ??
-      best(track, await searchItunes(`${track.name} ${track.artists[0] || ""}`.trim(), 10, country), 0.62);
-  } catch {
-    // Apple search hiccup: fall back to Spotify's own title below.
+  // Let the website know this iPhone is connected (every 20s, or when the song changes).
+  if (out.title) Object.assign(c, { title: out.title, artist: out.artist });
+  if (user && (Date.now() - (c.seenAt ?? 0) > 20_000 || c.seenSong !== out.song)) {
+    const presence: Presence = { at: Date.now(), title: out.song ? c.title ?? null : null, artist: out.song ? c.artist ?? null : null };
+    Object.assign(c, { seenAt: Date.now(), seenSong: out.song });
+    await setJSON(presenceKey(user), presence, 60).catch(() => {});
   }
+  cache.set(id, c);
 
-  out.song = `${track.id}:${hit?.id ?? "search"}`;
-  out.query = hit ? `${hit.name} ${hit.artist}` : `${track.name} ${track.artists[0] || ""}`.trim();
-  console.log(`phone: new track, ${hit ? "matched on Apple Music" : "no Apple match, searching by name"}`);
-  out.apple_title = hit ? hit.name : track.name;
-  // Fallback for the shortcut: opens the song (or a search for it) in the Apple Music app.
-  out.url = hit
-    ? `https://music.apple.com/${country}/song/${hit.id}`
-    : `https://music.apple.com/${country}/search?term=${encodeURIComponent(out.query)}`;
-  out.title = track.name;
-  out.artist = track.artists.join(", ");
   return NextResponse.json(out);
 }

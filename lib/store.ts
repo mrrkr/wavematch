@@ -1,0 +1,37 @@
+// Tiny Redis client for Upstash's REST API (Vercel → Storage → Upstash Redis fills in these
+// env vars). Used to pass messages between the website and the iPhone shortcut.
+// Without the env vars every call is a no-op, and iPhone sync just follows Spotify.
+
+function config() {
+  const url = (process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL)?.trim();
+  const token = (process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN)?.trim();
+  return url && token ? { url: url.replace(/\/+$/, ""), token } : null;
+}
+
+export const storeConfigured = () => !!config();
+
+async function command(args: (string | number)[]): Promise<any> {
+  const c = config();
+  if (!c) return null;
+  const res = await fetch(c.url, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${c.token}`, "Content-Type": "application/json" },
+    body: JSON.stringify(args),
+    cache: "no-store",
+  });
+  if (!res.ok) throw new Error(`Store request failed (${res.status})`);
+  return (await res.json()).result;
+}
+
+export async function getJSON<T>(key: string): Promise<T | null> {
+  const v = await command(["GET", key]);
+  try {
+    return v ? (JSON.parse(v) as T) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function setJSON(key: string, value: unknown, ttlSeconds: number): Promise<void> {
+  await command(["SET", key, JSON.stringify(value), "EX", ttlSeconds]);
+}

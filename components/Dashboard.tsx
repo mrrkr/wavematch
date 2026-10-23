@@ -14,6 +14,7 @@ import { PlaybackStates, isSubscriptionError } from "@/lib/client/musickit";
 
 const MAX_MISSING_STREAK = 8;
 const FOLLOW_INTERVAL_MS = 3000;
+const PHONE_INTERVAL_MS = 8000;
 const FOLLOW_LABEL = "Live from your Spotify";
 
 // `music` is a MusicKit instance, or null in free mode (Apple embed player, no developer key).
@@ -237,8 +238,54 @@ export default function Dashboard({
     };
   }, [follow, playAt, toast]);
 
+  // iPhone sync: is the WaveMatch Sync shortcut running? If so, songs picked here go to it.
+  const [phone, setPhone] = useState<{ connected: boolean; title: string | null; artist: string | null }>({
+    connected: false,
+    title: null,
+    artist: null,
+  });
+  const phoneRef = useRef(false);
+  useEffect(() => {
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const tick = async () => {
+      if (document.visibilityState === "visible") {
+        const s = await fetch("/api/phone/status", { cache: "no-store" })
+          .then((r) => r.json())
+          .catch(() => null);
+        if (stopped) return;
+        if (s) {
+          if (s.connected && !phoneRef.current) toast("Your iPhone is connected. Songs you pick here play in Apple Music on it.");
+          phoneRef.current = !!s.connected;
+          setPhone({ connected: !!s.connected, title: s.title ?? null, artist: s.artist ?? null });
+          if (s.configured === false) return; // no storage set up: nothing to show
+        }
+      }
+      if (!stopped) timer = setTimeout(tick, PHONE_INTERVAL_MS);
+    };
+    tick();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [toast]);
+
+  const sendToPhone = useCallback(
+    async (track: Track) => {
+      const res = await fetch("/api/phone/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ track }),
+      }).catch(() => null);
+      if (res?.ok) toast(`Sent "${track.name}" to your iPhone.`);
+      else toast("Couldn't reach your iPhone. Is WaveMatch Sync running?", "error");
+    },
+    [toast],
+  );
+
   const startQueue = useCallback(
     (tracks: Track[], i: number, label: string) => {
+      if (phoneRef.current && tracks[i]) sendToPhone(tracks[i]);
       if (locked) return;
       if (follow) {
         setFollow(false);
@@ -251,7 +298,7 @@ export default function Dashboard({
       missingStreak.current = 0;
       playAt(i);
     },
-    [locked, playAt, follow, toast],
+    [locked, playAt, follow, toast, sendToPhone],
   );
 
   const controls = {
@@ -317,7 +364,7 @@ export default function Dashboard({
           </button>
           <button
             onClick={onPhoneSync}
-            className="btn-ghost px-3 py-2 text-xs sm:px-4"
+            className={`px-3 py-2 text-xs sm:px-4 ${phone.connected ? "btn bg-apple text-white" : "btn-ghost"}`}
             title="Play Spotify songs in the Apple Music app on your iPhone"
             aria-label="iPhone sync"
           >
@@ -325,7 +372,8 @@ export default function Dashboard({
               <rect x="6" y="2" width="12" height="20" rx="3" />
               <path d="M11 18h2" />
             </svg>
-            <span className="hidden sm:inline">iPhone sync</span>
+            {phone.connected && <span className="h-2 w-2 animate-pulse rounded-full bg-white" />}
+            <span className="hidden sm:inline">{phone.connected ? "iPhone connected" : "iPhone sync"}</span>
           </button>
           <div className="relative">
             <button
@@ -353,6 +401,23 @@ export default function Dashboard({
           </div>
         </div>
       </header>
+
+      {phone.connected && (
+        <div className="glass mb-4 flex items-center gap-3 rounded-2xl px-4 py-3 text-sm">
+          <span className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-apple" />
+          <span className="min-w-0 truncate text-white/80">
+            <b className="text-white">iPhone connected.</b>{" "}
+            {phone.title ? (
+              <>
+                Apple Music on your iPhone: <b className="text-white">{phone.title}</b>
+                {phone.artist ? ` by ${phone.artist}` : ""}.
+              </>
+            ) : (
+              "Play something on Spotify, or tap a song here, and it plays on your iPhone."
+            )}
+          </span>
+        </div>
+      )}
 
       {follow && (
         <div className="glass mb-4 flex items-center gap-3 rounded-2xl px-4 py-3 text-sm">
