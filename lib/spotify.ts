@@ -16,6 +16,7 @@ export const SCOPES = [
   "user-library-read",
   "user-read-currently-playing",
   "user-read-playback-state",
+  "user-modify-playback-state",
 ].join(" ");
 
 export function env(name: string): string {

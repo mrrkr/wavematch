@@ -404,7 +404,7 @@ export function Bars() {
   return (
     <span className="inline-flex h-3.5 items-end gap-[2px]" aria-label="Playing">
       {[0, 1, 2].map((i) => (
-        <span key={i} className="w-[3px] rounded-sm bg-white" style={{ animation: `wm-bar .9s ${i * 0.15}s ease-in-out infinite alternate` }} />
+        <span key={i} className="w-[3px] rounded-sm bg-current" style={{ animation: `wm-bar .9s ${i * 0.15}s ease-in-out infinite alternate` }} />
       ))}
     </span>
   );

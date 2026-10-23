@@ -7,7 +7,11 @@
 }
 
 html {
-  background: #05060a;
+  background: #000;
+  /* App feel on iPhone: no double-tap zoom, no rubber-band shake of the whole page. */
+  touch-action: manipulation;
+  overscroll-behavior: none;
+  -webkit-text-size-adjust: 100%;
 }
 body {
   background: transparent;
@@ -125,6 +129,18 @@ input[type="range"].wm-range::-moz-range-thumb {
 
 @keyframes wm-bar { from { height: 3px; } to { height: 14px; } }
 
+/* Background equalizer */
+.wm-eq {
+  animation: wm-eq ease-in-out infinite alternate;
+  transition: transform 0.8s cubic-bezier(0.32, 0.72, 0, 1);
+}
+@keyframes wm-eq {
+  0% { transform: scaleY(0.12); }
+  45% { transform: scaleY(0.85); }
+  70% { transform: scaleY(0.4); }
+  100% { transform: scaleY(1); }
+}
+
 /* The Spotify-to-Apple wave on Home flows while following. */
 .wm-wave {
   stroke-dasharray: 8 6;
@@ -135,6 +151,7 @@ input[type="range"].wm-range::-moz-range-thumb {
 @media (prefers-reduced-motion: reduce) {
   .aurora span { animation: none; }
   .wm-wave { animation: none; }
+  .wm-eq { animation: none; }
 }
 @media (prefers-reduced-transparency: reduce) {
   .wm-glass { @apply bg-[#252527] backdrop-blur-none; }

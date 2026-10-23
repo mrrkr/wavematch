@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import gsap from "gsap";
 import { LibraryView, SearchView } from "./Library";
 import HomeView from "./Home";
-import { MiniPlayer, NowPlaying } from "./Player";
+import { Equalizer, MiniPlayer, NowPlaying } from "./Player";
 import Toasts, { type Toast } from "./Toasts";
 import { HomeIcon, LibraryIcon, PhoneIcon, SearchIcon } from "./Icons";
 import type { ConnectedUser } from "./Onboarding";
@@ -193,12 +193,24 @@ export default function Dashboard({
   const [follow, setFollow] = useState(true);
   const [spotifyNow, setSpotifyNow] = useState<{ name: string; artist: string; isPlaying: boolean } | null>(null);
   const lastFollowed = useRef<string | null>(null);
+  const followSoon = useRef<() => void>(() => {});
 
   useEffect(() => {
     if (!follow) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
+    let busy = false;
+    let soon = false;
+    // After a skip, look at Spotify again right away instead of waiting for the next poll.
+    followSoon.current = () => {
+      if (busy) soon = true;
+      else {
+        clearTimeout(timer);
+        timer = setTimeout(tick, 600);
+      }
+    };
     const tick = async () => {
+      busy = true;
       if (document.visibilityState === "visible") {
         try {
           const now = await getNowPlaying();
@@ -222,14 +234,30 @@ export default function Dashboard({
           }
         }
       }
-      if (!stopped) timer = setTimeout(tick, FOLLOW_INTERVAL_MS);
+      busy = false;
+      if (!stopped) timer = setTimeout(tick, soon ? 600 : FOLLOW_INTERVAL_MS);
+      soon = false;
     };
     tick();
     return () => {
       stopped = true;
       clearTimeout(timer);
+      followSoon.current = () => {};
     };
   }, [follow, playAt, toast]);
+
+  // Next/Previous while following: skip on Spotify itself, and the new song follows here (and to the iPhone).
+  const skipSpotify = useCallback(
+    async (action: "next" | "previous") => {
+      const res = await fetch(`/api/spotify/player/${action}`, { method: "POST" }).catch(() => null);
+      if (res?.ok) return followSoon.current();
+      const d = await res?.json().catch(() => null);
+      if (d?.error === "scope") toast("To skip songs on Spotify, sign out and connect Spotify again (one time).", "error");
+      else if (d?.error === "no_device") toast("Open Spotify on a device and play something first.", "error");
+      else toast("Spotify didn't skip. Try again.", "error");
+    },
+    [toast],
+  );
 
   // iPhone sync: is the WaveMatch Sync shortcut running? If so, songs picked here go to it.
   const [phone, setPhone] = useState<{ connected: boolean; title: string | null; artist: string | null }>({
@@ -301,9 +329,10 @@ export default function Dashboard({
       else if (song) music.play();
       else if (queueRef.current.length) playAt(Math.max(indexRef.current, 0));
     },
-    next: () => playAt(indexRef.current + 1),
+    next: () => (follow ? skipSpotify("next") : playAt(indexRef.current + 1)),
     prev: () => {
-      if (music && lastTime.current.cur > 3) music.seekToTime(0);
+      if (follow) skipSpotify("previous");
+      else if (music && lastTime.current.cur > 3) music.seekToTime(0);
       else playAt(indexRef.current - 1);
     },
     seek: (s: number) => music?.seekToTime(s),
@@ -338,7 +367,9 @@ export default function Dashboard({
     startQueue(tracks, i, label);
     if (embed && !locked) setNowOpen(true);
   };
-  const player = { track: current, song, source, resolving, playing, time, volume, locked, queue, index, matches, controls, embed };
+  // Something is audibly playing: Apple Music here, or the Spotify song being followed, or the iPhone.
+  const live = playing || (follow && !!spotifyNow?.isPlaying) || (phone.connected && !!phone.title);
+  const player = { track: current, song, source, resolving, playing, time, volume, locked, queue, index, matches, controls, embed, follow, live };
 
   const account = (
     <div className="relative">
@@ -372,12 +403,13 @@ export default function Dashboard({
   );
 
   return (
-    <div className="fixed inset-0 bg-black">
+    <div className="fixed inset-0 overflow-hidden bg-black">
+      <Equalizer active={live} className="pointer-events-none fixed inset-x-0 bottom-0 h-[45vh] opacity-30" />
       {(["home", "library", "search"] as const).map((id) => (
         <main
           key={id}
           hidden={tab !== id}
-          className="safe-x h-full overflow-y-auto overscroll-contain pb-[calc(env(safe-area-inset-bottom)+10rem)]"
+          className="safe-x h-full overflow-y-auto overflow-x-hidden overscroll-contain pb-[calc(env(safe-area-inset-bottom)+10rem)]"
         >
           <div className="mx-auto max-w-3xl">
             {id === "home" && (

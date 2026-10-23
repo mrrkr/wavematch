@@ -7,7 +7,15 @@ export const metadata: Metadata = {
   appleWebApp: { capable: true, title: "WaveMatch", statusBarStyle: "black-translucent" },
 };
 
-export const viewport: Viewport = { themeColor: "#05060a", viewportFit: "cover", width: "device-width", initialScale: 1 };
+export const viewport: Viewport = {
+  themeColor: "#000000",
+  viewportFit: "cover",
+  width: "device-width",
+  initialScale: 1,
+  // Behave like an app: no pinch or auto zoom.
+  maximumScale: 1,
+  userScalable: false,
+};
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (

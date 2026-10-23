@@ -2,7 +2,7 @@
 
 import { useEffect } from "react";
 import { AlertIcon, ChevronDown, NextIcon, PauseIcon, PlayIcon, PrevIcon, Spinner, VolumeIcon } from "./Icons";
-import { Art, fmt } from "./Library";
+import { Art, Bars, fmt } from "./Library";
 import type { AppleSong, MatchState, Track } from "@/lib/client/types";
 import { appleMusicUrl, embedUrl } from "@/lib/client/itunes";
 
@@ -29,7 +29,45 @@ type PlayerProps = {
   matches: Record<string, MatchState>;
   controls: Controls;
   embed: boolean;
+  /** Following Spotify: Next/Previous skip on Spotify. */
+  follow: boolean;
+  /** Music is audibly playing somewhere (drives the equalizer). */
+  live: boolean;
 };
+
+const BARS = 36;
+// Fixed pseudo-random timing per bar, so the motion looks organic but never re-randomizes.
+const bar = (i: number) => {
+  const r = (n: number) => ((Math.sin(i * 12.9898 + n * 78.233) * 43758.5453) % 1 + 1) % 1;
+  return { dur: 0.55 + r(1) * 0.9, delay: -r(2) * 1.5, peak: 0.35 + r(3) * 0.65 };
+};
+
+/** A soft, live equalizer that rises behind the app while music plays. */
+export function Equalizer({ active, className = "" }: { active: boolean; className?: string }) {
+  return (
+    <div
+      aria-hidden
+      className={`flex items-end gap-[3px] px-1 [mask-image:linear-gradient(to_top,black_10%,transparent)] ${className}`}
+    >
+      {Array.from({ length: BARS }, (_, i) => {
+        const b = bar(i);
+        return (
+          <span
+            key={i}
+            className="wm-eq flex-1 origin-bottom rounded-t-full bg-gradient-to-t from-apple via-[#ff5e7e] to-[#bf5af2]"
+            style={{
+              height: `${Math.round(b.peak * 100)}%`,
+              animationDuration: `${b.dur}s`,
+              animationDelay: `${b.delay}s`,
+              animationName: active ? undefined : "none",
+              transform: active ? undefined : "scaleY(.06)",
+            }}
+          />
+        );
+      })}
+    </div>
+  );
+}
 
 /** The bar that floats above the tab bar, like Music's MiniPlayer. Tap it to open Now Playing. */
 export function MiniPlayer({ p, onOpen }: { p: PlayerProps; onOpen: () => void }) {
@@ -47,7 +85,14 @@ export function MiniPlayer({ p, onOpen }: { p: PlayerProps; onOpen: () => void }
           )}
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[15px] font-medium">{p.track ? p.song?.name || p.track.name : "Not Playing"}</span>
+          <span className="flex items-center gap-2">
+            <span className="truncate text-[15px] font-medium">{p.track ? p.song?.name || p.track.name : "Not Playing"}</span>
+            {p.live && p.track && (
+              <span className="shrink-0 text-apple">
+                <Bars />
+              </span>
+            )}
+          </span>
           {p.track && (
             <span className="block truncate text-[13px] text-label2">
               {p.resolving
@@ -64,7 +109,7 @@ export function MiniPlayer({ p, onOpen }: { p: PlayerProps; onOpen: () => void }
           {p.playing ? <PauseIcon className="h-6 w-6" /> : <PlayIcon className="h-6 w-6" />}
         </button>
       )}
-      <button className="wm-icon h-11 w-11" onClick={p.controls.next} disabled={p.index + 1 >= p.queue.length || !!p.locked} aria-label="Next">
+      <button className="wm-icon h-11 w-11" onClick={p.controls.next} disabled={(!p.follow && p.index + 1 >= p.queue.length) || !!p.locked} aria-label="Next">
         <NextIcon className="h-6 w-6" />
       </button>
       {!p.embed && p.song && (
@@ -111,6 +156,7 @@ export function NowPlaying({ p, open, onClose }: { p: PlayerProps; open: boolean
         <img src={art} alt="" aria-hidden className="pointer-events-none absolute inset-0 h-full w-full scale-150 object-cover opacity-60 blur-[80px] saturate-150" />
       )}
       <div className="absolute inset-0 bg-gradient-to-b from-black/10 via-black/30 to-black/70" />
+      <Equalizer active={p.live} className="pointer-events-none absolute inset-x-0 bottom-0 h-[38%] opacity-30" />
 
       <div className="relative mx-auto flex h-full max-w-lg flex-col overflow-y-auto px-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-[max(.75rem,env(safe-area-inset-top))]">
         <div className="flex items-center justify-between">
@@ -183,10 +229,10 @@ export function NowPlaying({ p, open, onClose }: { p: PlayerProps; open: boolean
               Tap Play in the Apple Music player. Only hearing a preview? Tap Sign In in it.
             </p>
             <div className="mt-2 flex items-center justify-center gap-10">
-              <button className="wm-icon h-14 w-14" onClick={p.controls.prev} disabled={p.index <= 0} aria-label="Previous">
+              <button className="wm-icon h-14 w-14" onClick={p.controls.prev} disabled={!p.follow && p.index <= 0} aria-label="Previous">
                 <PrevIcon className="h-8 w-8" />
               </button>
-              <button className="wm-icon h-14 w-14" onClick={p.controls.next} disabled={p.index + 1 >= p.queue.length} aria-label="Next">
+              <button className="wm-icon h-14 w-14" onClick={p.controls.next} disabled={!p.follow && p.index + 1 >= p.queue.length} aria-label="Next">
                 <NextIcon className="h-8 w-8" />
               </button>
             </div>
@@ -218,7 +264,7 @@ export function NowPlaying({ p, open, onClose }: { p: PlayerProps; open: boolean
               <button className="wm-icon h-20 w-20" onClick={p.controls.toggle} disabled={(!p.track && !p.queue.length) || !!p.locked} aria-label={p.playing ? "Pause" : "Play"}>
                 {p.playing ? <PauseIcon className="h-12 w-12" /> : <PlayIcon className="h-12 w-12" />}
               </button>
-              <button className="wm-icon h-14 w-14" onClick={p.controls.next} disabled={p.index + 1 >= p.queue.length || !!p.locked} aria-label="Next">
+              <button className="wm-icon h-14 w-14" onClick={p.controls.next} disabled={(!p.follow && p.index + 1 >= p.queue.length) || !!p.locked} aria-label="Next">
                 <NextIcon className="h-9 w-9" />
               </button>
             </div>
