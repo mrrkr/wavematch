@@ -40,24 +40,24 @@ export default function Onboarding({ onReady, onSignOut }: { onReady: (user: Con
   const blocked = state.phase === "busy" || state.phase === "blocked";
 
   return (
-    <main className="safe-x relative flex min-h-[100dvh] flex-col items-center pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-[max(2rem,env(safe-area-inset-top))]">
+    <main className="safe-x relative flex min-h-[100dvh] flex-col items-center justify-center pb-[max(2.5rem,env(safe-area-inset-bottom))] pt-[max(1.5rem,env(safe-area-inset-top))]">
       <div className="wm-onb-bg" aria-hidden />
 
-      <div className="flex w-full max-w-sm flex-1 flex-col justify-center">
+      <div className="flex w-full max-w-sm flex-col">
         {/* Header: icon, name, one line on what it does */}
         <div className="wm-rise flex flex-col items-center text-center">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src="/icon-192.png"
             alt=""
-            className="h-[72px] w-[72px] rounded-[18px] sm:h-[88px] sm:w-[88px] sm:rounded-[22px] shadow-[0_0_0_1px_rgba(255,255,255,.08),0_24px_60px_-16px_rgba(250,45,72,.6)]"
+            className="h-16 w-16 rounded-[16px] sm:h-[88px] sm:w-[88px] sm:rounded-[22px] shadow-[0_0_0_1px_rgba(255,255,255,.08),0_24px_60px_-16px_rgba(250,45,72,.6)]"
           />
-          <h1 className="mt-5 text-[34px] font-bold leading-none tracking-[-0.02em] sm:mt-6 sm:text-[40px]">WaveMatch</h1>
+          <h1 className="mt-4 text-[34px] font-bold leading-none tracking-[-0.02em] sm:mt-6 sm:text-[40px]">WaveMatch</h1>
           <p className="mt-2.5 max-w-[20rem] text-[17px] leading-snug text-label2">Spotify picks the music. Apple Music plays it.</p>
         </div>
 
         {/* The bridge */}
-        <div className="wm-rise mt-7 flex items-center justify-center gap-3 sm:mt-9" style={{ animationDelay: "80ms" }} aria-hidden>
+        <div className="wm-rise mt-6 flex items-center justify-center gap-3 sm:mt-9" style={{ animationDelay: "80ms" }} aria-hidden>
           <span className="flex h-12 w-12 items-center justify-center rounded-full bg-white/[0.08] ring-1 ring-white/10">
             <SpotifyLogo className="h-7 w-7 text-spotify" />
           </span>
@@ -77,7 +77,7 @@ export default function Onboarding({ onReady, onSignOut }: { onReady: (user: Con
 
         {/* What happens, like an Apple welcome sheet */}
         {/* Hidden while there's a problem to explain, so the explanation fits on screen. */}
-        <ul className={`wm-rise mt-8 space-y-4 sm:mt-10 sm:space-y-5 ${blocked ? "hidden" : ""}`} style={{ animationDelay: "160ms" }}>
+        <ul className={`wm-rise mt-7 space-y-4 sm:mt-10 sm:space-y-5 ${blocked ? "hidden" : ""}`} style={{ animationDelay: "160ms" }}>
           <Feature icon={<SparklesIcon className="h-6 w-6" />} tint="text-spotify" title="Spotify's picks">
             Search, your playlists and Spotify&apos;s algorithm choose what plays next.
           </Feature>
@@ -91,7 +91,7 @@ export default function Onboarding({ onReady, onSignOut }: { onReady: (user: Con
       </div>
 
       {/* Bottom: the one action, or what's wrong and what to do */}
-      <div className="wm-rise w-full max-w-sm pt-6" style={{ animationDelay: "240ms" }}>
+      <div className="wm-rise w-full max-w-sm pt-7" style={{ animationDelay: "240ms" }}>
         {state.phase === "loading" && (
           <div className="flex h-[50px] items-center justify-center text-label2">
             <Spinner className="h-6 w-6" />
@@ -118,24 +118,27 @@ export default function Onboarding({ onReady, onSignOut }: { onReady: (user: Con
 
         {blocked && (
           <div className="overflow-hidden rounded-[20px] bg-[#1c1c1e]/90 ring-1 ring-white/10">
-            <div className="p-5 text-center">
-              <span className="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-apple/15">
-                <AlertIcon className="h-6 w-6 text-apple" />
+            <div className="px-5 pb-4 pt-4 text-center">
+              <span className="mx-auto flex h-9 w-9 items-center justify-center rounded-full bg-apple/15">
+                <AlertIcon className="h-5 w-5 text-apple" />
               </span>
-              <h2 className="mt-3 text-[17px] font-semibold">{state.phase === "busy" ? "Spotify needs a short break" : "Spotify blocked this sign-in"}</h2>
-              <p className="mt-1.5 text-[15px] leading-snug text-label2">
+              <h2 className="mt-2.5 text-[17px] font-semibold">{state.phase === "busy" ? "Spotify needs a short break" : "Spotify blocked this sign-in"}</h2>
+              <p className="mt-1 text-[14px] leading-snug text-label2 sm:text-[15px]">
                 {state.phase === "busy"
                   ? `Spotify limits how often apps can ask it things, and WaveMatch hit that limit. ${state.msg ?? ""}`
                   : state.msg}
               </p>
             </div>
-            {/* Two stacked buttons, like an iOS alert */}
-            <div className="grid grid-cols-2 border-t border-white/10 text-[17px]">
-              <button onClick={onSignOut} className="h-12 border-r border-white/10 text-apple transition active:bg-white/10">
-                Sign Out
-              </button>
-              <button onClick={() => window.location.reload()} className="h-12 font-semibold text-[#0a84ff] transition active:bg-white/10">
+            {/* Centered, one above the other: the main action, then the way out. */}
+            <div className="flex flex-col items-center gap-1 px-5 pb-4">
+              <button
+                onClick={() => window.location.reload()}
+                className="h-[50px] w-full rounded-[14px] bg-white text-[17px] font-semibold text-black transition active:scale-[0.98] active:opacity-90"
+              >
                 Try Again
+              </button>
+              <button onClick={onSignOut} className="h-11 w-full rounded-[14px] text-[17px] text-apple transition active:bg-white/10">
+                Sign Out
               </button>
             </div>
           </div>
