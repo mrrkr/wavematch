@@ -16,7 +16,11 @@ export type SpotifySession = {
   refreshToken: string;
   expiresAt: number; // epoch ms
   scope?: string;
+  /** Who signed in, saved once so we don't ask Spotify (/me) on every request. */
+  user?: SessionUser;
 };
+
+export type SessionUser = { id: string; name: string; image: string | null };
 
 function key(): Buffer | null {
   const secret = process.env.SESSION_SECRET?.trim();

@@ -1,6 +1,6 @@
 import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { API, refresh } from "@/lib/spotify";
+import { API, limitedFor, noteLimit, refresh } from "@/lib/spotify";
 import { readPhoneKey } from "@/lib/phone";
 import { getJSON, setJSON, takeJSON } from "@/lib/store";
 import { controlKey, type Control, commandKey, countryOf, phoneSong, presenceKey, trackFromSpotify, type Command, type Presence } from "@/lib/phoneSong";
@@ -15,7 +15,7 @@ const stop = (message: string) => NextResponse.json({ stop: "yes", message });
 
 // Per phone key, while this server instance stays warm: access token, Spotify user id, and
 // when we last told the website this iPhone is connected.
-type Entry = { token?: string; expiresAt?: number; user?: string; seenAt?: number; seenSong?: string; title?: string; artist?: string; playing?: boolean };
+type Entry = { token?: string; expiresAt?: number; user?: string; userTriedAt?: number; seenAt?: number; seenSong?: string; title?: string; artist?: string; playing?: boolean };
 const cache = new Map<string, Entry>();
 
 async function accessToken(id: string, refreshToken: string, force = false): Promise<string> {
@@ -48,12 +48,20 @@ async function poll(req: NextRequest) {
     return res.status === 401 ? spotify(await accessToken(id, refreshToken, true), path) : res;
   };
 
+  const last = req.headers.get("x-wavematch-last") || "";
+  // Spotify asked us to wait: keep the current song and don't ask again yet.
+  if (limitedFor()) return NextResponse.json({ song: last });
+
   let res: Response;
   try {
     res = await call("me/player/currently-playing");
-  } catch {
+    noteLimit(res);
+  } catch (e) {
+    // Only a revoked sign-in stops the shortcut; a busy Spotify just keeps the current song.
+    if (!/invalid_grant|invalid_client/.test(String((e as Error)?.message))) return NextResponse.json({ song: last });
     return stop("Spotify signed this shortcut out. Open WaveMatch on your iPhone, tap the phone button and install it again.");
   }
+  if (res.status === 429) return NextResponse.json({ song: last });
   if (res.status === 403) {
     return stop("Spotify blocked this account. It must be on the app's User Management list, and the app owner needs Premium.");
   }
@@ -61,13 +69,13 @@ async function poll(req: NextRequest) {
   const data = res.status === 200 ? await res.json().catch(() => null) : null;
   const track = data?.is_playing ? trackFromSpotify(data.item) : null;
   const c = cache.get(id) ?? {};
-  if (!c.user) {
-    const me = await call("me").then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  if (!c.user && Date.now() - (c.userTriedAt ?? 0) > 60_000) {
+    c.userTriedAt = Date.now();
+    const me = await call("me").then((r) => (noteLimit(r), r.ok ? r.json() : null)).catch(() => null);
     c.user = me?.id;
     cache.set(id, c);
   }
   const user = c.user;
-  const last = req.headers.get("x-wavematch-last") || "";
 
   // A song picked on the website wins until Spotify moves to another track.
   const cmd = user ? await getJSON<Command>(commandKey(user)).catch(() => null) : null;

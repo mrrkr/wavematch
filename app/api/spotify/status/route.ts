@@ -1,25 +1,24 @@
 import { NextResponse } from "next/server";
-import { spotifyFetch } from "@/lib/spotify";
+import { sessionUser } from "@/lib/spotify";
 
 export const dynamic = "force-dynamic";
 
+// Who is signed in. Spotify is only asked the first time; after that the user comes from the session.
 export async function GET() {
-  const res = await spotifyFetch("me");
+  const r = await sessionUser();
+  if (r.user) return NextResponse.json({ connected: true, user: r.user });
+  const res = r.res;
   if (!res) return NextResponse.json({ connected: false });
-  if (!res.ok) {
-    const body = await res.text();
-    let message = body;
-    try {
-      message = JSON.parse(body)?.error?.message || body;
-    } catch {}
-    return NextResponse.json({ connected: false, signedIn: true, status: res.status, error: message.slice(0, 300) });
-  }
-  const me = await res.json();
+  const body = await res.text();
+  let message = body;
+  try {
+    message = JSON.parse(body)?.error?.message || body;
+  } catch {}
   return NextResponse.json({
-    connected: true,
-    user: { id: me.id, name: me.display_name || me.id, image: me.images?.[0]?.url ?? null },
-    // Extended Quota apps still get `product`; Development Mode apps no longer do
-    // (Feb 2026), so the client falls back to the Web Playback SDK check.
-    product: me.product ?? null,
+    connected: false,
+    signedIn: true,
+    status: res.status,
+    error: message.slice(0, 300),
+    retryAfter: res.status === 429 ? Number(res.headers.get("retry-after")) || 30 : undefined,
   });
 }

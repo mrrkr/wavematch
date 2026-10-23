@@ -29,8 +29,8 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ path: strin
   // 204 = nothing playing right now
   if (res.status === 204) return NextResponse.json({});
   const body = await res.text();
-  return new NextResponse(body || "{}", {
-    status: res.status,
-    headers: { "Content-Type": "application/json" },
-  });
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  const retry = res.headers.get("retry-after");
+  if (res.status === 429 && retry) headers["Retry-After"] = retry;
+  return new NextResponse(body || "{}", { status: res.status, headers });
 }

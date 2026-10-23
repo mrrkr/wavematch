@@ -27,7 +27,7 @@ export async function POST(req: NextRequest) {
   if (!item?.uri || item.type !== "track") return NextResponse.json({ error: "nothing_playing" }, { status: 409 });
 
   const started = await play({ uris: [item.uri], position_ms: now.progress_ms ?? 0 });
-  if (!started.ok) return NextResponse.json(started, { status: started.error === "no_device" ? 404 : started.error === "failed" ? 502 : 403 });
+  if (!started.ok) return NextResponse.json(started, { status: started.error === "no_device" ? 404 : started.error === "busy" ? 429 : started.error === "failed" ? 502 : 403 });
   if (!now.is_playing) await spotifyFetch("me/player/pause", { method: "PUT" });
 
   for (let i = 0; i < 4; i++) {

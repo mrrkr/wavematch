@@ -1,7 +1,8 @@
 import type { Playlist, Track } from "./types";
 
 export class SpotifyError extends Error {
-  constructor(public status: number, message: string) {
+  /** For 429: seconds Spotify wants us to wait. */
+  constructor(public status: number, message: string, public retryAfter = 0) {
     super(message);
   }
 }
@@ -13,7 +14,8 @@ async function get<T = any>(path: string): Promise<T> {
     try {
       msg = (await res.json())?.error?.message || msg;
     } catch {}
-    throw new SpotifyError(res.status, msg);
+    if (res.status === 429) msg = "Spotify is busy. Try again in a moment.";
+    throw new SpotifyError(res.status, msg, Number(res.headers.get("retry-after")) || 30);
   }
   return res.json();
 }
@@ -151,7 +153,7 @@ export async function getDevices(): Promise<Device[]> {
   return (d?.devices || []).filter((x: any) => x?.id && !x.is_restricted).map(toDevice);
 }
 
-export type ControlError = "no_device" | "scope" | "premium" | "failed";
+export type ControlError = "no_device" | "scope" | "premium" | "busy" | "failed";
 
 async function post(path: string, body?: unknown): Promise<{ ok: boolean; error?: ControlError; [k: string]: any }> {
   try {

@@ -32,7 +32,9 @@ import {
 // Spotify plays (on the listener's computer, any device really) and its algorithm picks what's
 // next. This screen and the iPhone follow it: every open WaveMatch (computer, iPhone) reads
 // Spotify's state every few seconds, so a change made anywhere shows up everywhere.
-const POLL_MS = 3000;
+// Spotify rate-limits the whole app, so look less often when nothing is playing.
+const POLL_MS = 4000;
+const IDLE_POLL_MS = 10000;
 const PHONE_MS = 8000;
 
 type TabId = "home" | "library" | "search";
@@ -79,7 +81,13 @@ export default function Dashboard({ user, onSignOut, onPhoneSync }: { user: Conn
   const [phone, setPhone] = useState<PhoneState>({ connected: false, title: null, artist: null });
   const [similarBusy, setSimilarBusy] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
-  const [tab, setTab] = useState<TabId>("home");
+  const [tab, setTabState] = useState<TabId>("home");
+  // A tab loads its Spotify lists the first time it's opened, then stays as you left it.
+  const [opened, setOpened] = useState<Record<TabId, boolean>>({ home: true, library: false, search: false });
+  const setTab = useCallback((t: TabId) => {
+    setTabState(t);
+    setOpened((o) => (o[t] ? o : { ...o, [t]: true }));
+  }, []);
   const [nowOpen, setNowOpen] = useState(false);
   const [devicesOpen, setDevicesOpen] = useState(false);
   const [panel, setPanel] = useState(true);
@@ -107,6 +115,7 @@ export default function Dashboard({ user, onSignOut, onPhoneSync }: { user: Conn
       if (e === "scope") toast("Sign out and connect Spotify again (one time) so WaveMatch can control your Spotify.", "error");
       else if (e === "premium") toast("Spotify only lets Premium accounts control playback from other apps.", "error");
       else if (e === "no_device") toast("Open Spotify on your computer (or any device) first, then try again.", "error");
+      else if (e === "busy") toast("Spotify is busy right now. Try again in a minute.", "error");
       else toast("Spotify didn't respond. Try again.", "error");
     },
     [toast],
@@ -116,8 +125,10 @@ export default function Dashboard({ user, onSignOut, onPhoneSync }: { user: Conn
 
   const busy = useRef(false);
   const signedOutWarned = useRef(false);
+  // Spotify said "too many requests": stay quiet until it says we may ask again.
+  const quietUntil = useRef(0);
   const refresh = useCallback(async () => {
-    if (busy.current) return;
+    if (busy.current || Date.now() < quietUntil.current) return;
     busy.current = true;
     const started = epoch.current;
     try {
@@ -134,7 +145,13 @@ export default function Dashboard({ user, onSignOut, onPhoneSync }: { user: Conn
       expect.current = null;
       setPb((prev) => (samePlayback(prev, next) ? prev : next));
     } catch (err) {
-      if (err instanceof SpotifyError && err.status === 401 && !signedOutWarned.current) {
+      if (err instanceof SpotifyError && err.status === 429) {
+        const wait = Math.max(20, err.retryAfter);
+        if (Date.now() > quietUntil.current + 60_000) {
+          toast(`Spotify asked WaveMatch to slow down. Syncing again in ${wait < 90 ? `${wait} seconds` : `${Math.ceil(wait / 60)} minutes`}.`, "error");
+        }
+        quietUntil.current = Date.now() + wait * 1000;
+      } else if (err instanceof SpotifyError && err.status === 401 && !signedOutWarned.current) {
         signedOutWarned.current = true;
         toast("Spotify signed you out. Sign out here and connect Spotify again.", "error");
       }
@@ -154,7 +171,7 @@ export default function Dashboard({ user, onSignOut, onPhoneSync }: { user: Conn
     let timer: ReturnType<typeof setTimeout>;
     const loop = async () => {
       if (document.visibilityState === "visible") await refresh();
-      if (!stopped) timer = setTimeout(loop, POLL_MS);
+      if (!stopped) timer = setTimeout(loop, pbRef.current?.isPlaying ? POLL_MS : IDLE_POLL_MS);
     };
     loop();
     // Coming back to the app (or the tab) catches up at once, no refresh needed.
@@ -192,7 +209,7 @@ export default function Dashboard({ user, onSignOut, onPhoneSync }: { user: Conn
   // Spotify's Up Next (its queue, then its autoplay picks).
   const trackId = pb?.track?.id ?? null;
   useEffect(() => {
-    if (!trackId || manualRef.current) return;
+    if (!trackId || manualRef.current || Date.now() < quietUntil.current) return;
     let live = true;
     const t = setTimeout(() => {
       getQueue()
@@ -500,10 +517,13 @@ export default function Dashboard({ user, onSignOut, onPhoneSync }: { user: Conn
   );
 
   const row = useMemo(() => ({ currentId, playing }), [currentId, playing]);
-  const openLibrary = useCallback((page: LibraryPage) => {
-    setTab("library");
-    setLibraryRequest((r) => ({ page, n: (r?.n ?? 0) + 1 }));
-  }, []);
+  const openLibrary = useCallback(
+    (page: LibraryPage) => {
+      setTab("library");
+      setLibraryRequest((r) => ({ page, n: (r?.n ?? 0) + 1 }));
+    },
+    [setTab],
+  );
   const openDevices = useCallback(() => setDevicesOpen(true), []);
   const closeDevices = useCallback(() => setDevicesOpen(false), []);
   const closeNow = useCallback(() => setNowOpen(false), []);
@@ -528,8 +548,8 @@ export default function Dashboard({ user, onSignOut, onPhoneSync }: { user: Conn
                 {id === "home" && (
                   <HomeView onPlay={play} row={row} device={p.device} onDevices={openDevices} phone={phone} onPhoneSync={onPhoneSync} account={account} />
                 )}
-                {id === "library" && <LibraryView onPlay={play} row={row} openRequest={libraryRequest} />}
-                {id === "search" && <SearchView onPlay={play} row={row} />}
+                {id === "library" && opened.library && <LibraryView onPlay={play} row={row} openRequest={libraryRequest} />}
+                {id === "search" && opened.search && <SearchView onPlay={play} row={row} />}
               </div>
             </main>
           ))}

@@ -1,5 +1,5 @@
 import { cookies } from "next/headers";
-import { SESSION_COOKIE, cookieOptions, seal, unseal, type SpotifySession } from "./session";
+import { SESSION_COOKIE, cookieOptions, seal, unseal, type SessionUser, type SpotifySession } from "./session";
 
 const ACCOUNTS = "https://accounts.spotify.com";
 export const API = "https://api.spotify.com/v1";
@@ -81,6 +81,7 @@ export async function refresh(session: SpotifySession, withSecret = false): Prom
     refreshToken: t.refresh_token || session.refreshToken,
     expiresAt: Date.now() + t.expires_in * 1000,
     scope: t.scope || session.scope,
+    user: session.user,
   };
 }
 
@@ -97,18 +98,42 @@ export async function getSession(force = false): Promise<SpotifySession | null> 
     try {
       session = await refresh(session);
       await save(session);
-    } catch {
-      jar.delete(SESSION_COOKIE);
+    } catch (e) {
+      // Only a revoked or expired sign-in ends the session; a busy or rate-limited Spotify doesn't.
+      if (/invalid_grant|invalid_client/.test(String((e as Error)?.message))) jar.delete(SESSION_COOKIE);
       return null;
     }
   }
   return session;
 }
 
+/* Spotify rate-limits the whole app. Once it says "too many requests", this server instance stops
+   calling it until Spotify's Retry-After has passed: calls made during the wait only extend it. */
+let limitedUntil = 0;
+
+/** Seconds left on Spotify's rate limit, or 0. */
+export const limitedFor = () => Math.max(0, Math.ceil((limitedUntil - Date.now()) / 1000));
+
+/** Remembers Spotify's Retry-After when a response is a 429. */
+export function noteLimit(res: Response) {
+  if (res.status !== 429) return;
+  const secs = Number(res.headers.get("retry-after")) || 30;
+  limitedUntil = Math.max(limitedUntil, Date.now() + secs * 1000);
+}
+
+export function limitedResponse(): Response {
+  const secs = String(limitedFor() || 30);
+  return new Response(JSON.stringify({ error: { status: 429, message: "Too many requests" } }), {
+    status: 429,
+    headers: { "Content-Type": "application/json", "Retry-After": secs },
+  });
+}
+
 /** Calls the Spotify Web API as the signed-in user, retrying once after a refresh on 401. */
 export async function spotifyFetch(path: string, init: RequestInit = {}): Promise<Response | null> {
   let session = await getSession();
   if (!session) return null;
+  if (limitedFor()) return limitedResponse();
   const call = (token: string) =>
     fetch(path.startsWith("http") ? path : `${API}/${path.replace(/^\//, "")}`, {
       ...init,
@@ -121,5 +146,34 @@ export async function spotifyFetch(path: string, init: RequestInit = {}): Promis
     if (!session) return null;
     res = await call(session.accessToken);
   }
+  noteLimit(res);
   return res;
+}
+
+export const toSessionUser = (me: any): SessionUser => ({ id: me.id, name: me.display_name || me.id, image: me.images?.[0]?.url ?? null });
+
+/**
+ * The signed-in user. Read from the session cookie; Spotify's /me is asked only the first time
+ * (it's rate-limited like everything else, and every page and iPhone check needs the user).
+ * Returns the failed /me response when Spotify refuses.
+ */
+export async function sessionUser(): Promise<{ user: SessionUser } | { user: null; res: Response | null }> {
+  let session = await getSession();
+  if (!session) return { user: null, res: null };
+  if (session.user?.id) return { user: session.user };
+  if (limitedFor()) return { user: null, res: limitedResponse() };
+  const me = (token: string) => fetch(`${API}/me`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
+  let res = await me(session.accessToken);
+  if (res.status === 401) {
+    session = await getSession(true);
+    if (!session) return { user: null, res: null };
+    res = await me(session.accessToken);
+  }
+  noteLimit(res);
+  if (!res.ok) return { user: null, res };
+  const profile = await res.json().catch(() => null);
+  if (!profile?.id) return { user: null, res: null };
+  const user = toSessionUser(profile);
+  await save({ ...session, user });
+  return { user };
 }

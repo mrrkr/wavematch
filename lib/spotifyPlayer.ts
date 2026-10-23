@@ -23,12 +23,13 @@ export function pickDevice(list: Device[]): Device | null {
   return usable.find((d) => d.is_active) || usable.find((d) => d.type === "Computer") || usable[0] || null;
 }
 
-export type PlayError = "no_device" | "scope" | "premium" | "failed";
+export type PlayError = "no_device" | "scope" | "premium" | "busy" | "failed";
 export type PlayResult = { ok: true; device: string | null } | { ok: false; error: PlayError; detail?: string };
 
 /** What a failed Spotify player call means for the listener. */
 export function playError(status: number, detail?: string): PlayError {
   if (status === 404) return "no_device";
+  if (status === 429) return "busy";
   if (status === 403) return /premium/i.test(detail || "") ? "premium" : "scope";
   return "failed";
 }

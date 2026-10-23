@@ -20,5 +20,5 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "bad_request" }, { status: 400 });
   }
   const r = await play(body);
-  return NextResponse.json(r, { status: r.ok ? 200 : r.error === "no_device" ? 404 : r.error === "scope" || r.error === "premium" ? 403 : 502 });
+  return NextResponse.json(r, { status: r.ok ? 200 : r.error === "no_device" ? 404 : r.error === "busy" ? 429 : r.error === "scope" || r.error === "premium" ? 403 : 502 });
 }
