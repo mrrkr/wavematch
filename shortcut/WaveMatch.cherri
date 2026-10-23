@@ -19,9 +19,9 @@ if @key !contains "wmp." {
     stop()
 }
 const api = "__WAVEMATCH_ORIGIN__/api/phone"
-showNotification("Connected to your Spotify. Play anything there and it plays here in Apple Music. Keep this shortcut running.", "WaveMatch is on")
 
 @last = ""
+@first = "yes"
 repeat i for 5000 {
     const res = downloadURL(api, {
         "Authorization": "Bearer {@key}",
@@ -39,6 +39,16 @@ repeat i for 5000 {
 
     const song = getValue(data, "song")
     @s = "{song}"
+
+    // Every step says what happened, so it's clear where things stop.
+    if @first == "yes" {
+        @first = "no"
+        if @s contains ":" {
+            showNotification("Connected to your Spotify. Starting what it's playing in Apple Music. Keep this shortcut running.", "WaveMatch is on")
+        } else {
+            showNotification("Connected to your Spotify, but nothing is playing there. Play a song in Spotify and it starts here. Keep this shortcut running.", "WaveMatch is on")
+        }
+    }
     if @s != @last {
         if @s contains ":" {
             @last = @s
@@ -47,10 +57,14 @@ repeat i for 5000 {
                 "WFSearchTerm": "{query}",
                 "WFItemLimit": 1
             })
-            playMusic(found)
             const title = getValue(data, "title")
             const artist = getValue(data, "artist")
-            showNotification("{artist}", "Now playing: {title}")
+            if found {
+                playMusic(found)
+                showNotification("{artist}", "Now playing: {title}")
+            } else {
+                showNotification("Apple Music didn't find {title} by {artist}. Play another song in Spotify.", "Not found")
+            }
         }
     }
     wait(4)
