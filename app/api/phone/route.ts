@@ -27,6 +27,16 @@ async function accessToken(id: string, refreshToken: string, force = false): Pro
 }
 
 export async function GET(req: NextRequest) {
+  try {
+    return await poll(req);
+  } catch (e) {
+    // Never hand the shortcut an error page (it stops with "unknown error"): keep the current song.
+    console.error("phone poll failed", e);
+    return NextResponse.json({ song: req.headers.get("x-wavematch-last") || "" });
+  }
+}
+
+async function poll(req: NextRequest) {
   const refreshToken = readPhoneKey((req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "").trim());
   if (!refreshToken) return stop("This shortcut isn't linked. Open WaveMatch on your iPhone, tap the phone button and install it again.");
   const id = crypto.createHash("sha256").update(refreshToken).digest("hex");
