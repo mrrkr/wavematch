@@ -3,6 +3,7 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { AlertIcon, BackIcon, ChevronRight, ClockIcon, HeartIcon, PlayIcon, PlaylistIcon, SearchIcon, ShuffleIcon, Spinner } from "./Icons";
 import type { Playlist, Track } from "@/lib/client/types";
+import { guestPlayed, guestSearch } from "@/lib/client/guestApi";
 import {
   SpotifyError,
   getLikedTracks,
@@ -235,7 +236,7 @@ const readRecent = (): string[] => {
   }
 };
 
-export const SearchView = memo(function SearchView({ onPlay, row }: { onPlay: OnPlay; row: RowState }) {
+export const SearchView = memo(function SearchView({ onPlay, row, guest = false }: { onPlay: OnPlay; row: RowState; guest?: boolean }) {
   const [draft, setDraft] = useState("");
   const [query, setQuery] = useState("");
   const [recentSearches, setRecentSearches] = useState<string[]>([]);
@@ -260,9 +261,14 @@ export const SearchView = memo(function SearchView({ onPlay, row }: { onPlay: On
     return () => clearTimeout(t);
   }, [draft]);
 
-  const [found, load] = useList<Track>((o) => searchTracks(query, o), `search:${query}`, !query);
-  // Shown before you type, like Spotify: what you actually played on Spotify lately.
-  const [recent, loadRecent] = useList<Track>(() => getRecentTracks(), "search-recent");
+  // A guest searches without a Spotify sign-in (Spotify's catalog, or Apple's when Spotify is busy).
+  const [found, load] = useList<Track>((o) => (guest ? guestSearch(query, o) : searchTracks(query, o)), `search:${guest}:${query}`, !query);
+  // Shown before you type, like Spotify: what you actually played on Spotify lately
+  // (a guest: what you played here).
+  const [recent, loadRecent] = useList<Track>(
+    async () => (guest ? { items: guestPlayed(), next: null } : getRecentTracks()),
+    `search-recent:${guest}`,
+  );
   // A song from search plays on its own, so Spotify's autoplay continues with songs like it.
   const playFound: OnPlay = (tracks, i, label) => {
     remember(query);
@@ -288,7 +294,7 @@ export const SearchView = memo(function SearchView({ onPlay, row }: { onPlay: On
             enterKeyHint="search"
             placeholder="What do you want to listen to?"
             className="min-w-0 flex-1 bg-transparent text-[17px] outline-none placeholder:text-label2"
-            aria-label="Search Spotify"
+            aria-label={guest ? "Search songs" : "Search Spotify"}
           />
           {draft && (
             <button onClick={() => setDraft("")} aria-label="Clear search" className="flex h-7 w-7 items-center justify-center">
@@ -318,8 +324,16 @@ export const SearchView = memo(function SearchView({ onPlay, row }: { onPlay: On
               </div>
             </section>
           )}
-          <h2 className="wm-h2 mt-7">Recently Played on Spotify</h2>
-          <TrackList list={recent} load={loadRecent} label="Recently Played" onPlay={(t, i, l) => onPlay(t, i, l, { single: true })} row={row} className="mt-2" />
+          <h2 className="wm-h2 mt-7">{guest ? "Played Here" : "Recently Played on Spotify"}</h2>
+          <TrackList
+            list={recent}
+            load={loadRecent}
+            label="Recently Played"
+            onPlay={(t, i, l) => onPlay(t, i, l, { single: true })}
+            row={row}
+            className="mt-2"
+            empty={guest ? "Songs you play show up here." : undefined}
+          />
         </>
       )}
     </div>

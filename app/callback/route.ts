@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { API, appUrl, exchangeCode, noteLimit, toSessionUser } from "@/lib/spotify";
 import { PHONE_KEY_COOKIE, PURPOSE_COOKIE, SESSION_COOKIE, STATE_COOKIE, VERIFIER_COOKIE, cookieOptions, seal } from "@/lib/session";
 import { phoneKey } from "@/lib/phone";
+import { GUEST_COOKIE } from "@/lib/guest";
 
 export const dynamic = "force-dynamic";
 
@@ -35,6 +36,7 @@ export async function GET(req: NextRequest) {
       const profile = me?.ok ? await me.json().catch(() => null) : null;
       if (profile?.id) session.user = toSessionUser(profile);
       res.cookies.set(SESSION_COOKIE, seal(session), cookieOptions);
+      res.cookies.delete(GUEST_COOKIE); // signed in with Spotify: guest mode ends
     }
     res.cookies.delete(STATE_COOKIE);
     res.cookies.delete(VERIFIER_COOKIE);

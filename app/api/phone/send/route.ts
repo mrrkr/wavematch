@@ -3,7 +3,7 @@ import { foreignOrigin } from "@/lib/http";
 import { spotifyFetch } from "@/lib/spotify";
 import { setJSON, storeConfigured } from "@/lib/store";
 import { commandKey, countryOf, phoneSong, type Command } from "@/lib/phoneSong";
-import { sessionUserId } from "@/lib/spotifyUser";
+import { currentUser } from "@/lib/who";
 import type { Track } from "@/lib/client/types";
 
 export const dynamic = "force-dynamic";
@@ -14,7 +14,8 @@ export async function POST(req: NextRequest) {
   const bad = foreignOrigin(req);
   if (bad) return bad;
   if (!storeConfigured()) return NextResponse.json({ error: "iPhone sync storage isn't set up." }, { status: 501 });
-  const user = await sessionUserId();
+  const who = await currentUser();
+  const user = who?.id;
   if (!user) return NextResponse.json({ error: "Not signed in." }, { status: 401 });
 
   const body = await req.json().catch(() => null);
@@ -31,7 +32,8 @@ export async function POST(req: NextRequest) {
   };
 
   // Remember what Spotify is on now, so a later Spotify track change takes over again.
-  const now = await spotifyFetch("me/player/currently-playing");
+  // (A guest has no Spotify: the song stays until the website picks another.)
+  const now = who?.guest ? null : await spotifyFetch("me/player/currently-playing");
   const playing = now?.status === 200 ? await now.json().catch(() => null) : null;
   const spotifyId: string | null = playing?.is_playing && playing.item?.id ? playing.item.id : null;
 

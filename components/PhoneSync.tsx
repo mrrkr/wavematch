@@ -11,7 +11,7 @@ const isIOS = () =>
   typeof navigator !== "undefined" &&
   (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1));
 
-export default function PhoneSync({ query, onClose }: { query: string; onClose: () => void }) {
+export default function PhoneSync({ query, guest = false, onClose }: { query: string; guest?: boolean; onClose: () => void }) {
   const [key, setKey] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [step, setStep] = useState<"connect" | "install">("connect");
@@ -29,6 +29,8 @@ export default function PhoneSync({ query, onClose }: { query: string; onClose: 
       try {
         saved = sessionStorage.getItem("wm_phone_key");
       } catch {}
+      // A Spotify key and a guest key aren't interchangeable.
+      if (saved && saved.startsWith("wmg.") !== guest) saved = null;
       if (saved) {
         setKey(saved);
         setStep("install");
@@ -48,7 +50,25 @@ export default function PhoneSync({ query, onClose }: { query: string; onClose: 
         }
       })
       .finally(() => setLoading(false));
-  }, [query]);
+  }, [query, guest]);
+
+  // Guest mode: no Spotify approval, the key comes straight from WaveMatch.
+  const [guestErr, setGuestErr] = useState("");
+  const [guestBusy, setGuestBusy] = useState(false);
+  async function guestKey() {
+    setGuestBusy(true);
+    setGuestErr("");
+    const d = await fetch("/api/guest/key", { method: "POST" })
+      .then((r) => r.json())
+      .catch(() => null);
+    setGuestBusy(false);
+    if (!d?.key) return setGuestErr(d?.error || "Couldn't set up iPhone sync. Try again.");
+    setKey(d.key);
+    try {
+      sessionStorage.setItem("wm_phone_key", d.key);
+    } catch {}
+    setStep("install");
+  }
 
   // The key never goes in a URL: the server swaps it for a download link that expires in 15 minutes.
   const [fileUrl, setFileUrl] = useState("");
@@ -130,7 +150,9 @@ export default function PhoneSync({ query, onClose }: { query: string; onClose: 
           <img src="/icon-192.png" alt="" className="h-12 w-12 rounded-[14px] shadow-glow" />
           <div>
             <h2 className="text-lg font-semibold">iPhone sync</h2>
-            <p className="text-sm text-white/60">Spotify picks the song, the Apple Music app on your iPhone plays it.</p>
+            <p className="text-sm text-white/60">
+              {guest ? "Songs you pick here play in the Apple Music app on your iPhone." : "Spotify picks the song, the Apple Music app on your iPhone plays it."}
+            </p>
           </div>
         </div>
 
@@ -152,31 +174,46 @@ export default function PhoneSync({ query, onClose }: { query: string; onClose: 
                 button there. The shortcut installs on the phone that does the setup.
               </p>
             )}
-            <ol className="mb-5 space-y-2 text-sm text-white/70">
-              <li>1. Approve Spotify once more. This gives the shortcut its own sign-in.</li>
-              <li>2. Download the shortcut and add it in Shortcuts.</li>
-              <li>3. Run WaveMatch Sync. Whatever plays on Spotify starts in Apple Music.</li>
-            </ol>
-            <a href="/api/auth/spotify/login?for=phone" className="btn w-full justify-center bg-spotify py-3 text-sm text-black">
-              Set up iPhone sync
-            </a>
+            {guest ? (
+              <>
+                <ol className="mb-5 space-y-2 text-sm text-white/70">
+                  <li>1. Download the shortcut and add it in Shortcuts.</li>
+                  <li>2. Run WaveMatch Sync. Songs you pick here start in Apple Music.</li>
+                </ol>
+                <button onClick={guestKey} disabled={guestBusy} className="btn w-full justify-center bg-apple py-3 text-sm text-white disabled:opacity-70">
+                  {guestBusy ? <Spinner className="h-4 w-4" /> : null} Set up iPhone sync
+                </button>
+                {guestErr && <p className="mt-3 rounded-2xl border border-apple/30 bg-apple/10 p-3 text-center text-sm text-white/80">{guestErr}</p>}
+              </>
+            ) : (
+              <>
+                <ol className="mb-5 space-y-2 text-sm text-white/70">
+                  <li>1. Approve Spotify once more. This gives the shortcut its own sign-in.</li>
+                  <li>2. Download the shortcut and add it in Shortcuts.</li>
+                  <li>3. Run WaveMatch Sync. Whatever plays on Spotify starts in Apple Music.</li>
+                </ol>
+                <a href="/api/auth/spotify/login?for=phone" className="btn w-full justify-center bg-spotify py-3 text-sm text-black">
+                  Set up iPhone sync
+                </a>
+              </>
+            )}
           </>
         ) : (
           <>
             <ol className="mb-5 space-y-3 text-sm text-white/70">
               <li className="flex gap-2">
-                <CheckIcon className="mt-0.5 h-4 w-4 shrink-0 text-spotify" /> Spotify connected for this iPhone.
+                <CheckIcon className="mt-0.5 h-4 w-4 shrink-0 text-spotify" /> {guest ? "Ready for this iPhone (guest mode)." : "Spotify connected for this iPhone."}
               </li>
               <li>
                 <b className="text-white">1.</b> Tap <b>Download shortcut</b>, then <b>Download</b> when Safari asks.
               </li>
               <li>
                 <b className="text-white">2.</b> Tap the download arrow in Safari&apos;s address bar, then <b>WaveMatch-Sync</b>. Shortcuts
-                opens: tap <b>Add Shortcut</b>. It&apos;s already linked to your Spotify.
+                opens: tap <b>Add Shortcut</b>. It&apos;s already linked to {guest ? "this WaveMatch" : "your Spotify"}.
               </li>
               <li>
                 <b className="text-white">3.</b> Run WaveMatch Sync (or say &ldquo;Hey Siri, WaveMatch Sync&rdquo;) and allow what it asks.
-                Whatever plays on Spotify starts in Apple Music.
+                {guest ? "Songs you pick on WaveMatch start in Apple Music." : "Whatever plays on Spotify starts in Apple Music."}
               </li>
             </ol>
             <button onClick={download} disabled={busy} className="btn w-full justify-center bg-apple py-3 text-sm text-white disabled:opacity-70">

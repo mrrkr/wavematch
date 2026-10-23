@@ -1,7 +1,8 @@
 "use client";
 
-import { memo, useState } from "react";
-import { ChevronRight, PhoneIcon, SpotifyLogo } from "./Icons";
+import { memo, useEffect, useState } from "react";
+import { ChevronRight, PhoneIcon, SearchIcon, SpotifyLogo } from "./Icons";
+import { guestPlayed } from "@/lib/client/guestApi";
 import { Art, PlaylistPage, useList, type OnPlay, type RowState } from "./Library";
 import type { Playlist, Track } from "@/lib/client/types";
 import { getPlaylists, getRecentTracks, type Device } from "@/lib/client/spotifyApi";
@@ -76,22 +77,7 @@ export default memo(function HomeView({
           </svg>
         </button>
 
-        <button onClick={onPhoneSync} className="flex w-full items-center gap-3 rounded-2xl bg-surface p-4 text-left active:bg-surface2 lg:hover:bg-surface2">
-          <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full ${phone.connected ? "bg-apple" : "bg-surface2"}`}>
-            <PhoneIcon className="h-6 w-6" />
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block text-[17px] font-semibold">{phone.connected ? "iPhone Connected" : "iPhone Sync"}</span>
-            <span className="block truncate text-[15px] text-label2">
-              {phone.connected
-                ? phone.title
-                  ? `In Apple Music: ${phone.title}${phone.artist ? ` · ${phone.artist}` : ""}`
-                  : "Apple Music follows your Spotify."
-                : "Play in the Apple Music app on your iPhone."}
-            </span>
-          </span>
-          <ChevronRight className="h-4 w-4 shrink-0 text-label3" />
-        </button>
+        <PhoneCard phone={phone} onPhoneSync={onPhoneSync} idle="Apple Music follows your Spotify." />
       </div>
 
       <Shelf title="Recently Played" loading={recent.loading} error={recent.error}>
@@ -122,6 +108,93 @@ export default memo(function HomeView({
           </button>
         ))}
       </Shelf>
+    </div>
+  );
+});
+
+function PhoneCard({ phone, onPhoneSync, idle }: { phone: PhoneState; onPhoneSync: () => void; idle: string }) {
+  return (
+    <button onClick={onPhoneSync} className="flex w-full items-center gap-3 rounded-2xl bg-surface p-4 text-left active:bg-surface2 lg:hover:bg-surface2">
+      <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full ${phone.connected ? "bg-apple" : "bg-surface2"}`}>
+        <PhoneIcon className="h-6 w-6" />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-[17px] font-semibold">{phone.connected ? "iPhone Connected" : "iPhone Sync"}</span>
+        <span className="block truncate text-[15px] text-label2">
+          {phone.connected
+            ? phone.title
+              ? `In Apple Music: ${phone.title}${phone.artist ? ` · ${phone.artist}` : ""}`
+              : idle
+            : "Play in the Apple Music app on your iPhone."}
+        </span>
+      </span>
+      <ChevronRight className="h-4 w-4 shrink-0 text-label3" />
+    </button>
+  );
+}
+
+/** Home in guest mode: no Spotify sign-in, so search is the way in. */
+export const GuestHome = memo(function GuestHome({
+  onPlay,
+  row,
+  phone,
+  onPhoneSync,
+  onSearch,
+  account,
+}: {
+  onPlay: OnPlay;
+  row: RowState;
+  phone: PhoneState;
+  onPhoneSync: () => void;
+  onSearch: () => void;
+  account: React.ReactNode;
+}) {
+  const [played, setPlayed] = useState<Track[]>([]);
+  // What you played here, freshest whenever Home is shown.
+  useEffect(() => setPlayed(guestPlayed()), [row.currentId]);
+
+  return (
+    <div className="wm-page">
+      <div className="mt-10 flex items-end justify-between lg:mt-6">
+        <h1 className="wm-title">Home</h1>
+        {account}
+      </div>
+
+      <button
+        onClick={onSearch}
+        className="mt-3 flex h-12 w-full items-center gap-2 rounded-xl bg-fill px-3 text-left text-[17px] text-label2 active:bg-surface2 lg:hover:bg-surface2"
+      >
+        <SearchIcon className="h-[18px] w-[18px] shrink-0" /> What do you want to listen to?
+      </button>
+
+      <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-2">
+        <PhoneCard phone={phone} onPhoneSync={onPhoneSync} idle="Ready for your songs." />
+        <div className="flex items-center gap-3 rounded-2xl bg-surface p-4">
+          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-black">
+            <SpotifyLogo className="h-7 w-7 text-spotify" />
+          </span>
+          <span className="min-w-0 flex-1 text-[15px] text-label2">
+            <span className="block text-[17px] font-semibold text-white">Guest mode</span>
+            Search songs and they play in Apple Music on your iPhone.
+          </span>
+        </div>
+      </div>
+
+      {played.length > 0 && (
+        <Shelf title="Played Here" loading={false}>
+          {played.slice(0, 20).map((t, i) => (
+            <button
+              key={t.id}
+              onClick={() => onPlay(played, i, "Played Here")}
+              className="w-[42vw] max-w-[170px] shrink-0 snap-start rounded-lg text-left active:opacity-60 lg:p-2 lg:hover:bg-white/[0.06]"
+            >
+              <Art src={t.artwork} className="aspect-square w-full rounded-lg shadow-art" />
+              <span className={`mt-2 block truncate text-[15px] ${t.id === row.currentId ? "text-apple" : ""}`}>{t.name}</span>
+              <span className="block truncate text-[13px] text-label2">{t.artists.join(", ")}</span>
+            </button>
+          ))}
+        </Shelf>
+      )}
     </div>
   );
 });

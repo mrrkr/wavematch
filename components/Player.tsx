@@ -41,6 +41,8 @@ export type PlayerState = {
   phoneConnected: boolean;
   /** No Spotify device: WaveMatch sends songs straight to the iPhone, without Spotify's picks. */
   manual: boolean;
+  /** Guest mode: no Spotify sign-in at all, so no Spotify devices, volume, shuffle or repeat. */
+  guest: boolean;
 };
 
 export type Controls = {
@@ -198,7 +200,7 @@ function Toggle({ on, disabled, onClick, label, lg, children }: { on: boolean; d
 
 /** "Similar Songs": Spotify queues songs like this one next (same vibe, genre and language). */
 function SimilarButton({ p, c, variant = "pill" }: P & { variant?: "pill" | "icon" }) {
-  const disabled = !p.track || p.manual || c.similarBusy;
+  const disabled = !p.track || (p.manual && !p.guest) || c.similarBusy;
   if (variant === "icon")
     return (
       <button className="wm-icon h-10 w-10 text-label2 hover:text-white" onClick={c.similar} disabled={disabled} title="Similar Songs" aria-label="Similar Songs">
@@ -222,9 +224,11 @@ function Where({ p, c }: P) {
   if (!p.track && !p.device) return null;
   return (
     <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-[13px] font-medium text-white/75">
-      <button onClick={c.devices} className="flex items-center gap-1.5 rounded-full px-2 py-1 active:bg-white/10">
-        <DeviceIcon className="h-4 w-4 text-spotify" /> {p.device ? `Spotify on ${p.device.name}` : "Pick a Spotify device"}
-      </button>
+      {!p.guest && (
+        <button onClick={c.devices} className="flex items-center gap-1.5 rounded-full px-2 py-1 active:bg-white/10">
+          <DeviceIcon className="h-4 w-4 text-spotify" /> {p.device ? `Spotify on ${p.device.name}` : "Pick a Spotify device"}
+        </button>
+      )}
       {p.phoneConnected && (
         <span className="flex items-center gap-1.5">
           <PhoneIcon className="h-4 w-4 text-apple" /> Apple Music on iPhone
@@ -348,7 +352,11 @@ function UpNext({ p, c, dark = false }: P & { dark?: boolean }) {
     <ul className="mt-1">
       {list.length === 0 && (
         <li className={`py-3 text-[15px] ${dark ? "text-label2" : "text-white/60"}`}>
-          {p.manual ? "Open Spotify on any device to get its picks here." : "Spotify's next songs show up here. Tap Similar Songs to fill it."}
+          {p.guest
+            ? "Tap Similar Songs to line up more songs like this."
+            : p.manual
+              ? "Open Spotify on any device to get its picks here."
+              : "Spotify's next songs show up here. Tap Similar Songs to fill it."}
         </li>
       )}
       {list.map((t, i) => (
@@ -535,15 +543,19 @@ export const DesktopBar = memo(function DesktopBar({ p, c, panel, onPanel }: P &
         >
           <QueueIcon className="h-[18px] w-[18px]" />
         </button>
-        <button
-          className={`wm-icon h-9 w-9 ${p.device ? "text-spotify" : "hover:text-white"}`}
-          onClick={c.devices}
-          aria-label="Connect to a device"
-          title={p.device ? `Playing on ${p.device.name}` : "Connect to a device"}
-        >
-          <DeviceIcon className="h-[18px] w-[18px]" />
-        </button>
-        <Volume p={p} c={c} />
+        {!p.guest && (
+          <>
+            <button
+              className={`wm-icon h-9 w-9 ${p.device ? "text-spotify" : "hover:text-white"}`}
+              onClick={c.devices}
+              aria-label="Connect to a device"
+              title={p.device ? `Playing on ${p.device.name}` : "Connect to a device"}
+            >
+              <DeviceIcon className="h-[18px] w-[18px]" />
+            </button>
+            <Volume p={p} c={c} />
+          </>
+        )}
       </div>
     </div>
   );
@@ -569,11 +581,13 @@ export function NowPlayingPanel({ p, c }: P) {
         <SimilarButton p={p} c={c} />
       </div>
       <div className="mt-4 rounded-lg bg-white/[0.06] p-3">
-        <button onClick={c.devices} className="flex w-full items-center gap-2 text-left text-[13px] hover:underline">
-          <DeviceIcon className="h-4 w-4 shrink-0 text-spotify" />
-          <span className="truncate">{p.device ? `Spotify on ${p.device.name}` : "No Spotify device. Connect one"}</span>
-        </button>
-        <div className="mt-1.5 flex items-center gap-2 text-[13px] text-label2">
+        {!p.guest && (
+          <button onClick={c.devices} className="mb-1.5 flex w-full items-center gap-2 text-left text-[13px] hover:underline">
+            <DeviceIcon className="h-4 w-4 shrink-0 text-spotify" />
+            <span className="truncate">{p.device ? `Spotify on ${p.device.name}` : "No Spotify device. Connect one"}</span>
+          </button>
+        )}
+        <div className="flex items-center gap-2 text-[13px] text-label2">
           <PhoneIcon className={`h-4 w-4 shrink-0 ${p.phoneConnected ? "text-apple" : ""}`} />
           {p.phoneConnected ? "Apple Music on iPhone is following" : "iPhone not connected"}
         </div>

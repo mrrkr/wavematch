@@ -1,7 +1,8 @@
 import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { API, limitedFor, noteLimit, refresh } from "@/lib/spotify";
-import { readPhoneKey } from "@/lib/phone";
+import { readGuestPhoneKey, readPhoneKey } from "@/lib/phone";
+import { guestUser, validGuestId } from "@/lib/guest";
 import { getManyJSON, setJSON, takeJSON } from "@/lib/store";
 import { bumpKey, controlKey, type Control, commandKey, countryOf, phoneSong, presenceKey, trackFromSpotify, type Command, type Presence } from "@/lib/phoneSong";
 
@@ -50,7 +51,10 @@ export async function GET(req: NextRequest) {
 }
 
 async function poll(req: NextRequest) {
-  const refreshToken = readPhoneKey((req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "").trim());
+  const bearer = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "").trim();
+  const guest = readGuestPhoneKey(bearer);
+  if (guest) return guestPoll(guest, req.headers.get("x-wavematch-last") || "");
+  const refreshToken = readPhoneKey(bearer);
   if (!refreshToken) return stop("This shortcut isn't linked. Open WaveMatch on your iPhone, tap the phone button and install it again.");
   const id = crypto.createHash("sha256").update(refreshToken).digest("hex");
 
@@ -141,6 +145,24 @@ async function poll(req: NextRequest) {
     await setJSON(presenceKey(user), presence, 60).catch(() => {});
   }
 
+  return NextResponse.json(out);
+}
+
+// Guest mode: no Spotify. The iPhone plays whatever the website picked, and follows its Play/Pause.
+const guestSeen = new Map<string, { at: number; song: string }>();
+async function guestPoll(id: string, last: string) {
+  if (!validGuestId(id)) return stop("This shortcut isn't linked. Open WaveMatch on your iPhone, tap the phone button and install it again.");
+  const user = guestUser(id);
+  const [cmd] = (await getManyJSON([commandKey(user)]).catch(() => [null])) as [Command | null];
+  const out: Record<string, string> = !cmd ? { song: "" } : last === cmd.song ? { song: cmd.song } : { ...cmd, spotifyId: "", at: "" };
+  const ctl = await takeJSON<Control>(controlKey(user)).catch(() => null);
+  if (ctl && Date.now() - ctl.at < 60_000) out.ctl = ctl.action;
+  const seen = guestSeen.get(user);
+  if (!seen || Date.now() - seen.at > 20_000 || seen.song !== out.song) {
+    guestSeen.set(user, { at: Date.now(), song: out.song });
+    const presence: Presence = { at: Date.now(), title: cmd?.title ?? null, artist: cmd?.artist ?? null };
+    await setJSON(presenceKey(user), presence, 60).catch(() => {});
+  }
   return NextResponse.json(out);
 }
 

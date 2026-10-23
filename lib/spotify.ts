@@ -87,6 +87,27 @@ export async function refresh(session: SpotifySession, withSecret = false): Prom
   };
 }
 
+/* Guest mode: Spotify's catalog with the app's own token (Client Credentials), no user sign-in.
+   It draws on the same daily allowance, so searches are cached and the caller falls back to
+   Apple's catalog whenever Spotify says no. */
+let appToken: { token: string; expiresAt: number } | null = null;
+
+export async function catalogFetch(path: string): Promise<Response | null> {
+  if (limitedFor()) return null;
+  try {
+    if (!appToken || appToken.expiresAt - Date.now() < 60_000) {
+      const t = await tokenRequest({ grant_type: "client_credentials" }, true);
+      appToken = { token: t.access_token, expiresAt: Date.now() + t.expires_in * 1000 };
+    }
+    const res = await fetch(`${API}/${path}`, { headers: { Authorization: `Bearer ${appToken.token}` }, cache: "no-store" });
+    noteLimit(res);
+    if (res.status === 401) appToken = null;
+    return res;
+  } catch {
+    return null;
+  }
+}
+
 async function save(session: SpotifySession) {
   (await cookies()).set(SESSION_COOKIE, seal(session), cookieOptions);
 }

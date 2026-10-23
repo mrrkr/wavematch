@@ -18,8 +18,25 @@ const URL_ERRORS: Record<string, string> = {
 
 // The only sign-in is Spotify. Apple Music needs no login here: the WaveMatch Sync shortcut
 // plays songs in the Apple Music app on the iPhone, which is already signed in.
-export default function Onboarding({ onReady, onSignOut }: { onReady: (user: ConnectedUser) => void; onSignOut: () => void }) {
+export default function Onboarding({
+  onReady,
+  onGuest,
+  startGuest,
+  onSignOut,
+}: {
+  onReady: (user: ConnectedUser) => void;
+  /** This browser already chose guest mode. */
+  onGuest: () => void;
+  /** "Continue as Guest": resolves false if it couldn't start. */
+  startGuest: () => Promise<boolean>;
+  onSignOut: () => void;
+}) {
   const [state, setState] = useState<{ phase: Phase; msg?: string }>({ phase: "loading" });
+  const [guestBusy, setGuestBusy] = useState(false);
+  const guest = async () => {
+    setGuestBusy(true);
+    if (!(await startGuest())) setGuestBusy(false);
+  };
 
   useEffect(() => {
     const err = new URLSearchParams(window.location.search).get("error");
@@ -28,6 +45,7 @@ export default function Onboarding({ onReady, onSignOut }: { onReady: (user: Con
       try {
         const s = await fetch("/api/spotify/status", { cache: "no-store" }).then((r) => r.json());
         if (s.connected) return onReady(s.user);
+        if (s.guest) return onGuest();
         if (s.signedIn && s.status === 429) return setState({ phase: "busy", msg: waitText(s.retryAfter) });
         if (s.signedIn) return setState({ phase: "blocked", msg: explainSpotifyError(s.status, s.error) });
         setState({ phase: "disconnected", msg: err ? URL_ERRORS[err] : undefined });
@@ -35,7 +53,7 @@ export default function Onboarding({ onReady, onSignOut }: { onReady: (user: Con
         setState({ phase: "error", msg: e?.message || "Couldn't reach Spotify." });
       }
     })();
-  }, [onReady]);
+  }, [onReady, onGuest]);
 
   const blocked = state.phase === "busy" || state.phase === "blocked";
 
@@ -112,7 +130,8 @@ export default function Onboarding({ onReady, onSignOut }: { onReady: (user: Con
             >
               <SpotifyLogo className="h-6 w-6 text-[#1db954]" /> Continue with Spotify
             </a>
-            <p className="mt-3 text-center text-[13px] text-label3">You&apos;ll approve access on Spotify&apos;s own page.</p>
+            <GuestButton busy={guestBusy} onClick={guest} />
+            <p className="mt-3 text-center text-[13px] text-label3">Guest mode needs no sign-in: search songs and play them on your iPhone.</p>
           </>
         )}
 
@@ -137,6 +156,7 @@ export default function Onboarding({ onReady, onSignOut }: { onReady: (user: Con
               >
                 Try Again
               </button>
+              <GuestButton busy={guestBusy} onClick={guest} />
               <button onClick={onSignOut} className="h-11 w-full rounded-[14px] text-[17px] text-apple transition active:bg-white/10">
                 Sign Out
               </button>
@@ -145,6 +165,19 @@ export default function Onboarding({ onReady, onSignOut }: { onReady: (user: Con
         )}
       </div>
     </main>
+  );
+}
+
+function GuestButton({ busy, onClick }: { busy: boolean; onClick: () => void }) {
+  return (
+    <button
+      onClick={onClick}
+      disabled={busy}
+      className="mt-2 flex h-[50px] w-full items-center justify-center gap-2 rounded-[14px] bg-white/[0.12] text-[17px] font-semibold text-white transition active:scale-[0.98] active:bg-white/20 disabled:opacity-60"
+    >
+      {busy ? <Spinner className="h-5 w-5" /> : null}
+      Continue as Guest
+    </button>
   );
 }
 

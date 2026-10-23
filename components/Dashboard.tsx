@@ -2,10 +2,11 @@
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Art, LibraryView, SearchView, useList, type LibraryPage, type OnPlay } from "./Library";
-import HomeView, { type PhoneState } from "./Home";
+import HomeView, { GuestHome, type PhoneState } from "./Home";
 import { DesktopBar, DevicePicker, LiquidWave, MiniPlayer, NowPlaying, NowPlayingPanel, type Controls, type PlayerState } from "./Player";
 import Toasts, { type Toast } from "./Toasts";
-import { ClockIcon, HeartIcon, HomeIcon, LibraryIcon, PhoneIcon, SearchIcon } from "./Icons";
+import { ClockIcon, HeartIcon, HomeIcon, LibraryIcon, PhoneIcon, SearchIcon, SpotifyLogo } from "./Icons";
+import { guestSimilar, rememberGuestPlay } from "@/lib/client/guestApi";
 import type { ConnectedUser } from "./Onboarding";
 import type { AppleSong, Playlist, Track } from "@/lib/client/types";
 import { resolveOnApple } from "@/lib/client/match";
@@ -43,8 +44,9 @@ const PHONE_MS = 8000;
 type TabId = "home" | "library" | "search";
 /** What a Spotify poll must show before it replaces what we just did here. */
 type Expect = { id?: string; playing?: boolean; ms?: number; set: number; until: number };
-/** No Spotify device anywhere: songs go straight to the iPhone, without Spotify's picks. */
-type Manual = { tracks: Track[]; index: number; playing: boolean };
+/** No Spotify device anywhere (or guest mode): songs go straight to the iPhone, without Spotify's
+ *  picks. `pos` is how far into the song it was at `at`, to move on when the song ends. */
+type Manual = { tracks: Track[]; index: number; playing: boolean; at: number; pos: number };
 
 const positionOf = (p: Playback, now = Date.now()) => p.progressMs + (p.isPlaying ? now - p.at : 0);
 
@@ -74,7 +76,18 @@ function useDesktop() {
   return on;
 }
 
-export default function Dashboard({ user, onSignOut, onPhoneSync }: { user: ConnectedUser; onSignOut: () => void; onPhoneSync: () => void }) {
+export default function Dashboard({
+  user,
+  guest = false,
+  onSignOut,
+  onPhoneSync,
+}: {
+  user: ConnectedUser;
+  /** Guest mode: no Spotify sign-in. Search plays songs straight in Apple Music on the iPhone. */
+  guest?: boolean;
+  onSignOut: () => void;
+  onPhoneSync: () => void;
+}) {
   const desktop = useDesktop();
   const [pb, setPb] = useState<Playback | null>(null);
   const [upNext, setUpNext] = useState<Track[]>([]);
@@ -172,6 +185,7 @@ export default function Dashboard({ user, onSignOut, onPhoneSync }: { user: Conn
   }, [refresh]);
 
   useEffect(() => {
+    if (guest) return; // no Spotify to follow
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
     const loop = async () => {
@@ -195,7 +209,7 @@ export default function Dashboard({ user, onSignOut, onPhoneSync }: { user: Conn
       window.removeEventListener("focus", wake);
       window.removeEventListener("online", wake);
     };
-  }, [refresh]);
+  }, [refresh, guest]);
 
   // Catch the next song the moment this one ends.
   useEffect(() => {
@@ -259,7 +273,8 @@ export default function Dashboard({ user, onSignOut, onPhoneSync }: { user: Conn
           .catch(() => null);
         if (stopped) return;
         if (s) {
-          if (s.connected && !phoneRef.current) toast("Your iPhone is connected. Apple Music on it follows your Spotify.");
+          if (s.connected && !phoneRef.current)
+            toast(guest ? "Your iPhone is connected. Songs you pick here play in Apple Music on it." : "Your iPhone is connected. Apple Music on it follows your Spotify.");
           setPhone((prev) =>
             prev.connected === !!s.connected && prev.title === (s.title ?? null) && prev.artist === (s.artist ?? null)
               ? prev
@@ -275,7 +290,7 @@ export default function Dashboard({ user, onSignOut, onPhoneSync }: { user: Conn
       stopped = true;
       clearTimeout(timer);
     };
-  }, [toast]);
+  }, [toast, guest]);
 
   const phoneControl = (action: "pause" | "play") =>
     fetch("/api/phone/control", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action }) }).catch(() => null);
@@ -320,15 +335,26 @@ export default function Dashboard({ user, onSignOut, onPhoneSync }: { user: Conn
   };
 
   const startManual = (tracks: Track[], index: number) => {
-    setManual({ tracks, index, playing: true });
+    setManual({ tracks, index, playing: true, at: Date.now(), pos: 0 });
     sendToPhone(tracks[index]);
+    if (guest) rememberGuestPlay(tracks[index]);
   };
+
+  // Without Spotify nothing moves on by itself: go to the next song when this one ends.
+  useEffect(() => {
+    const t = manual?.playing ? manual.tracks[manual.index] : null;
+    if (!manual || !t?.durationMs || manual.index + 1 >= manual.tracks.length) return;
+    const left = t.durationMs - manual.pos - (Date.now() - manual.at);
+    // A little extra: the iPhone starts each song a few seconds after it's picked here.
+    const timer = setTimeout(() => implRef.current.next(), Math.max(1000, left + 3000));
+    return () => clearTimeout(timer);
+  }, [manual]);
 
   const play: OnPlay = useCallback(
     async (tracks, i, _label, opts) => {
       const t = tracks[i];
       if (!t) return;
-      if (manualRef.current && !pbRef.current?.device) {
+      if (guest || (manualRef.current && !pbRef.current?.device)) {
         // Still no Spotify device: keep sending songs to the iPhone.
         return startManual(tracks, i);
       }
@@ -353,7 +379,7 @@ export default function Dashboard({ user, onSignOut, onPhoneSync }: { user: Conn
       soon();
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [explain, soon, toast, sendToPhone],
+    [explain, soon, toast, sendToPhone, guest],
   );
 
   const step = (by: number) => {
@@ -368,7 +394,8 @@ export default function Dashboard({ user, onSignOut, onPhoneSync }: { user: Conn
     toggle() {
       const m = manualRef.current;
       if (m) {
-        setManual({ ...m, playing: !m.playing });
+        const now = Date.now();
+        setManual({ ...m, playing: !m.playing, at: now, pos: m.playing ? m.pos + now - m.at : m.pos });
         phoneControl(m.playing ? "pause" : "play");
         return;
       }
@@ -415,6 +442,18 @@ export default function Dashboard({ user, onSignOut, onPhoneSync }: { user: Conn
       });
     },
     async similar() {
+      const m = manualRef.current;
+      if (guest && m) {
+        // More songs by this artist, lined up right after this one.
+        const t = m.tracks[m.index];
+        setSimilarBusy(true);
+        const more = await guestSimilar(t).catch(() => []);
+        setSimilarBusy(false);
+        if (!more.length) return toast("Couldn't find more songs like this one. Try searching instead.", "error");
+        setManual((cur) => (cur ? { ...cur, tracks: [...cur.tracks.slice(0, cur.index + 1), ...more] } : cur));
+        toast(`Added ${more.length} songs by ${t.artists[0]} to Up Next.`);
+        return;
+      }
       if (!pbRef.current?.track) return;
       setSimilarBusy(true);
       epoch.current++;
@@ -517,8 +556,9 @@ export default function Dashboard({ user, onSignOut, onPhoneSync }: { user: Conn
       repeat: pb?.repeat ?? "off",
       phoneConnected: phone.connected,
       manual: !!manual,
+      guest,
     }),
-    [current, song, playing, manual, pb, upNext, phone.connected],
+    [current, song, playing, manual, pb, upNext, phone.connected, guest],
   );
 
   const row = useMemo(() => ({ currentId, playing }), [currentId, playing]);
@@ -534,12 +574,13 @@ export default function Dashboard({ user, onSignOut, onPhoneSync }: { user: Conn
   const closeNow = useCallback(() => setNowOpen(false), []);
   const togglePanel = useCallback(() => setPanel((v) => !v), []);
 
-  const account = <Account user={user} onPhoneSync={onPhoneSync} onSignOut={onSignOut} />;
+  const account = <Account user={user} guest={guest} onPhoneSync={onPhoneSync} onSignOut={onSignOut} />;
+  const openSearch = useCallback(() => setTab("search"), [setTab]);
 
   return (
     <div className="fixed inset-0 flex flex-col bg-black lg:gap-2 lg:p-2">
       <div className="flex min-h-0 flex-1 lg:gap-2">
-        {desktop && <Sidebar tab={tab} onTab={setTab} onOpen={openLibrary} phone={phone} onPhoneSync={onPhoneSync} />}
+        {desktop && <Sidebar tab={tab} onTab={setTab} onOpen={openLibrary} phone={phone} onPhoneSync={onPhoneSync} guest={guest} />}
 
         <div className="relative min-w-0 flex-1 overflow-hidden lg:rounded-lg lg:bg-[#121212]">
           <LiquidWave active={p.live} className="pointer-events-none absolute inset-x-0 bottom-0 h-[34vh] opacity-40 lg:h-[45%] lg:opacity-25" />
@@ -550,11 +591,14 @@ export default function Dashboard({ user, onSignOut, onPhoneSync }: { user: Conn
               className="safe-x scroll-soft relative h-full overflow-y-auto overflow-x-hidden overscroll-contain pb-[calc(env(safe-area-inset-bottom)+10rem)] lg:px-4 lg:pb-12"
             >
               <div className="mx-auto max-w-3xl lg:max-w-6xl">
-                {id === "home" && (
-                  <HomeView onPlay={play} row={row} device={p.device} onDevices={openDevices} phone={phone} onPhoneSync={onPhoneSync} account={account} />
-                )}
-                {id === "library" && opened.library && <LibraryView onPlay={play} row={row} openRequest={libraryRequest} />}
-                {id === "search" && opened.search && <SearchView onPlay={play} row={row} />}
+                {id === "home" &&
+                  (guest ? (
+                    <GuestHome onPlay={play} row={row} phone={phone} onPhoneSync={onPhoneSync} onSearch={openSearch} account={account} />
+                  ) : (
+                    <HomeView onPlay={play} row={row} device={p.device} onDevices={openDevices} phone={phone} onPhoneSync={onPhoneSync} account={account} />
+                  ))}
+                {id === "library" && opened.library && !guest && <LibraryView onPlay={play} row={row} openRequest={libraryRequest} />}
+                {id === "search" && opened.search && <SearchView onPlay={play} row={row} guest={guest} />}
               </div>
             </main>
           ))}
@@ -575,14 +619,14 @@ export default function Dashboard({ user, onSignOut, onPhoneSync }: { user: Conn
           <div className="pointer-events-none fixed inset-x-0 bottom-0 z-30 bg-gradient-to-t from-black via-black/70 to-transparent pb-[max(.5rem,env(safe-area-inset-bottom))] pt-8">
             <div className="safe-x pointer-events-auto mx-auto max-w-xl space-y-2">
               <MiniPlayer p={p} c={c} onOpen={() => setNowOpen(true)} />
-              <TabBar tab={tab} onTab={setTab} />
+              <TabBar tab={tab} onTab={setTab} guest={guest} />
             </div>
           </div>
           <NowPlaying p={p} c={c} open={nowOpen} onClose={closeNow} />
         </>
       )}
 
-      <DevicePicker p={p} c={c} open={devicesOpen} onClose={closeDevices} />
+      {!guest && <DevicePicker p={p} c={c} open={devicesOpen} onClose={closeDevices} />}
       <Toasts toasts={toasts} />
     </div>
   );
@@ -590,7 +634,7 @@ export default function Dashboard({ user, onSignOut, onPhoneSync }: { user: Conn
 
 /* ───────── Account menu ───────── */
 
-function Account({ user, onPhoneSync, onSignOut }: { user: ConnectedUser; onPhoneSync: () => void; onSignOut: () => void }) {
+function Account({ user, guest, onPhoneSync, onSignOut }: { user: ConnectedUser; guest: boolean; onPhoneSync: () => void; onSignOut: () => void }) {
   const [menu, setMenu] = useState(false);
   return (
     <div className="relative">
@@ -605,7 +649,9 @@ function Account({ user, onPhoneSync, onSignOut }: { user: ConnectedUser; onPhon
       {menu && <div className="fixed inset-0 z-30" onClick={() => setMenu(false)} />}
       {menu && (
         <div className="wm-glass absolute right-0 top-11 z-40 w-60 overflow-hidden rounded-2xl text-[17px]">
-          <div className="truncate border-b border-sep px-4 py-3 text-[13px] text-label2">Signed in to Spotify as {user.name}</div>
+          <div className="truncate border-b border-sep px-4 py-3 text-[13px] text-label2">
+            {guest ? "Guest mode: no Spotify sign-in" : `Signed in to Spotify as ${user.name}`}
+          </div>
           <button
             onClick={() => {
               setMenu(false);
@@ -615,8 +661,13 @@ function Account({ user, onPhoneSync, onSignOut }: { user: ConnectedUser; onPhon
           >
             iPhone Sync <PhoneIcon className="h-5 w-5 text-label2" />
           </button>
+          {guest && (
+            <a href="/api/auth/spotify/login" className="flex w-full items-center justify-between border-b border-sep px-4 py-3 text-left active:bg-white/10">
+              Sign in with Spotify <SpotifyLogo className="h-5 w-5 text-spotify" />
+            </a>
+          )}
           <button onClick={onSignOut} className="w-full px-4 py-3 text-left text-apple active:bg-white/10">
-            Sign Out
+            {guest ? "Leave Guest Mode" : "Sign Out"}
           </button>
         </div>
       )}
@@ -626,7 +677,7 @@ function Account({ user, onPhoneSync, onSignOut }: { user: ConnectedUser; onPhon
 
 /* ───────── Phone: tab bar ───────── */
 
-function TabBar({ tab, onTab }: { tab: TabId; onTab: (t: TabId) => void }) {
+function TabBar({ tab, onTab, guest }: { tab: TabId; onTab: (t: TabId) => void; guest: boolean }) {
   const item = (id: TabId, label: string, Icon: (p: { className?: string }) => React.ReactElement) => (
     <button
       key={id}
@@ -644,7 +695,7 @@ function TabBar({ tab, onTab }: { tab: TabId; onTab: (t: TabId) => void }) {
     <nav className="flex gap-2" aria-label="Sections">
       <div className="wm-glass flex h-[62px] flex-1 items-stretch rounded-full p-1">
         {item("home", "Home", HomeIcon)}
-        {item("library", "Library", LibraryIcon)}
+        {!guest && item("library", "Library", LibraryIcon)}
       </div>
       {/* Search sits on its own at the trailing end, like Music. */}
       <button
@@ -667,14 +718,17 @@ const Sidebar = memo(function Sidebar({
   onOpen,
   phone,
   onPhoneSync,
+  guest,
 }: {
   tab: TabId;
   onTab: (t: TabId) => void;
   onOpen: (page: LibraryPage) => void;
   phone: PhoneState;
   onPhoneSync: () => void;
+  guest: boolean;
 }) {
-  const [playlists] = useList<Playlist>((o) => getPlaylists(o), "sidebar-playlists");
+  // A guest has no Spotify library (nothing to load).
+  const [playlists] = useList<Playlist>((o) => getPlaylists(o), "sidebar-playlists", guest);
   const nav = (id: TabId, label: string, Icon: (p: { className?: string }) => React.ReactElement) => (
     <button
       onClick={() => onTab(id)}
@@ -702,6 +756,15 @@ const Sidebar = memo(function Sidebar({
         {nav("home", "Home", HomeIcon)}
         {nav("search", "Search", SearchIcon)}
       </div>
+      {guest ? (
+        <div className="flex min-h-0 flex-1 flex-col rounded-lg bg-[#121212] p-5 text-[14px] text-label2">
+          <span className="text-[15px] font-bold text-white">Guest mode</span>
+          <span className="mt-1">Search any song and it plays in Apple Music on your iPhone. Sign in with Spotify for your library and Spotify&apos;s picks.</span>
+          <a href="/api/auth/spotify/login" className="mt-4 inline-flex h-9 w-fit items-center gap-2 rounded-full bg-white px-4 text-[14px] font-bold text-black hover:scale-[1.03]">
+            <SpotifyLogo className="h-4 w-4 text-[#1db954]" /> Sign in with Spotify
+          </a>
+        </div>
+      ) : (
       <div className="flex min-h-0 flex-1 flex-col rounded-lg bg-[#121212]">
         <button
           onClick={() => onTab("library")}
@@ -733,6 +796,7 @@ const Sidebar = memo(function Sidebar({
             entry("all", () => onOpen("playlists"), <span className="h-12 w-12 shrink-0" />, "Show all playlists", "")}
         </ul>
       </div>
+      )}
       <button onClick={onPhoneSync} className="flex items-center gap-3 rounded-lg bg-[#121212] p-3 text-left transition-colors hover:bg-[#1a1a1a]">
         <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${phone.connected ? "bg-apple" : "bg-surface2"}`}>
           <PhoneIcon className="h-5 w-5" />
@@ -740,7 +804,13 @@ const Sidebar = memo(function Sidebar({
         <span className="min-w-0">
           <span className="block text-[14px] font-semibold">{phone.connected ? "iPhone Connected" : "iPhone Sync"}</span>
           <span className="block truncate text-[12px] text-label2">
-            {phone.connected ? (phone.title ? `Apple Music: ${phone.title}` : "Apple Music follows Spotify") : "Set up Apple Music on iPhone"}
+            {phone.connected
+              ? phone.title
+                ? `Apple Music: ${phone.title}`
+                : guest
+                  ? "Ready for your songs"
+                  : "Apple Music follows Spotify"
+              : "Set up Apple Music on iPhone"}
           </span>
         </span>
       </button>

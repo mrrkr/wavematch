@@ -5,8 +5,12 @@ import Onboarding, { type ConnectedUser } from "@/components/Onboarding";
 import Dashboard from "@/components/Dashboard";
 import PhoneSync from "@/components/PhoneSync";
 
+const GUEST: ConnectedUser = { id: "guest", name: "Guest", image: null };
+
 export default function Home() {
   const [user, setUser] = useState<ConnectedUser | null>(null);
+  // Guest mode: no Spotify sign-in, songs go straight to the iPhone.
+  const [guest, setGuest] = useState(false);
   const [phoneSync, setPhoneSync] = useState(false);
   // Read during the first render: Onboarding's effect clears ?error= before ours would run.
   const query = useRef(typeof window === "undefined" ? "" : window.location.search);
@@ -22,11 +26,21 @@ export default function Home() {
     window.location.href = "/";
   }, []);
   const openPhoneSync = useCallback(() => setPhoneSync(true), []);
+  const startGuest = useCallback(async () => {
+    const res = await fetch("/api/guest", { method: "POST" }).catch(() => null);
+    if (res?.ok) setGuest(true);
+    return !!res?.ok;
+  }, []);
+  const onGuest = useCallback(() => setGuest(true), []);
 
   return (
     <>
-      {user ? <Dashboard user={user} onSignOut={signOut} onPhoneSync={openPhoneSync} /> : <Onboarding onReady={setUser} onSignOut={signOut} />}
-      {phoneSync && <PhoneSync query={query.current} onClose={() => setPhoneSync(false)} />}
+      {user || guest ? (
+        <Dashboard user={user ?? GUEST} guest={!user} onSignOut={signOut} onPhoneSync={openPhoneSync} />
+      ) : (
+        <Onboarding onReady={setUser} onGuest={onGuest} startGuest={startGuest} onSignOut={signOut} />
+      )}
+      {phoneSync && <PhoneSync query={query.current} guest={!user && guest} onClose={() => setPhoneSync(false)} />}
     </>
   );
 }
