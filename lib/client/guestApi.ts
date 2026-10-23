@@ -31,10 +31,18 @@ export async function guestSearch(q: string, offset = 0): Promise<Page<Track>> {
   return offset ? { items: [], next: null } : { items: await fromApple(q, 30), next: null };
 }
 
-/** "Similar Songs" for a guest: more songs by the same artist. */
-export async function guestSimilar(t: Track): Promise<Track[]> {
+/** "Similar Songs" for a guest: a radio mix of artists like this one, or else more by the same artist. */
+export async function guestSimilar(t: Track): Promise<{ tracks: Track[]; radio: boolean }> {
   const artist = t.artists[0];
-  if (!artist) return [];
+  if (!artist) return { tracks: [], radio: false };
+  const radio = await fetch(`/api/guest/similar?${new URLSearchParams({ artist, title: t.name })}`, { cache: "no-store" })
+    .then((r) => (r.ok ? r.json() : null))
+    .catch(() => null);
+  if (Array.isArray(radio?.items) && radio.items.length >= 5) return { tracks: radio.items, radio: true };
+  return { tracks: await sameArtist(t, artist), radio: false };
+}
+
+async function sameArtist(t: Track, artist: string): Promise<Track[]> {
   const q = `artist:"${artist}"`;
   const first = await spotifySearch(q);
   let items = first?.items ?? [];

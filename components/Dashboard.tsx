@@ -274,11 +274,14 @@ export default function Dashboard({
 
   /* ───────── iPhone ───────── */
 
+  const skippedFor = useRef<string | null>(null);
   useEffect(() => {
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
     const tick = async () => {
-      if (document.visibilityState === "visible") {
+      // In a background tab only while the iPhone is connected, to keep following its Next button.
+      const visible = document.visibilityState === "visible";
+      if (visible || phoneRef.current) {
         const s = await fetch("/api/phone/status", { cache: "no-store" })
           .then((r) => r.json())
           .catch(() => null);
@@ -297,6 +300,13 @@ export default function Dashboard({
             sendRef.current(m.tracks[index], m.tracks[index + 1], true);
             if (guest) rememberGuestPlay(m.tracks[index]);
           }
+          // Spotify mode: Next was pressed on the iPhone, so Apple Music is already on Spotify's
+          // next song. Skip Spotify too, and both play the same song again.
+          const cur = pbRef.current?.track?.id;
+          if (!guest && !m && s.trackId && cur && s.trackId !== cur && skippedFor.current !== s.trackId) {
+            skippedFor.current = s.trackId;
+            implRef.current.next();
+          }
           setPhone((prev) =>
             prev.connected === !!s.connected && prev.title === (s.title ?? null) && prev.artist === (s.artist ?? null) && prev.device === (s.device ?? null)
               ? prev
@@ -305,7 +315,7 @@ export default function Dashboard({
           if (s.configured === false) return; // no storage set up: nothing to show
         }
       }
-      if (!stopped) timer = setTimeout(tick, PHONE_MS);
+      if (!stopped) timer = setTimeout(tick, document.visibilityState === "visible" ? PHONE_MS : 15_000);
     };
     tick();
     return () => {
@@ -473,15 +483,15 @@ export default function Dashboard({
     async similar() {
       const m = manualRef.current;
       if (guest && m) {
-        // More songs by this artist, lined up right after this one.
+        // Songs like this one, lined up right after it: all of them go in Up Next.
         const t = m.tracks[m.index];
         setSimilarBusy(true);
-        const more = await guestSimilar(t).catch(() => []);
+        const { tracks: more, radio } = await guestSimilar(t).catch(() => ({ tracks: [] as Track[], radio: false }));
         setSimilarBusy(false);
         if (!more.length) return toast("Couldn't find more songs like this one. Try searching instead.", "error");
         setManual((cur) => (cur ? { ...cur, tracks: [...cur.tracks.slice(0, cur.index + 1), ...more] } : cur));
         sendToPhone(t, more[0], true); // the iPhone's Up Next changes too
-        toast(`Added ${more.length} songs by ${t.artists[0]} to Up Next.`);
+        toast(radio ? `Added ${more.length} songs like this to Up Next.` : `Added ${more.length} songs by ${t.artists[0]} to Up Next.`);
         return;
       }
       if (!pbRef.current?.track) return;

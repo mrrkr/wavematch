@@ -278,7 +278,8 @@ export const SearchView = memo(function SearchView({ onPlay, row, guest = false 
   return (
     <div className="wm-page">
       <h1 className="wm-title mt-10">Search</h1>
-      <div className="sticky top-0 z-10 -mx-4 bg-black px-4 pb-3 pt-[max(.5rem,env(safe-area-inset-top))] lg:bg-[#121212]">
+      {/* See-through, so the light rays show behind it; results blur as they scroll under. */}
+      <div className="sticky top-0 z-10 -mx-4 bg-black/25 px-4 pb-4 pt-[max(.5rem,env(safe-area-inset-top))] backdrop-blur-xl [mask-image:linear-gradient(to_bottom,black_75%,transparent)]">
         <label className="flex h-11 items-center gap-2 rounded-xl bg-fill px-3">
           <SearchIcon className="h-[18px] w-[18px] shrink-0 text-label2" />
           <input

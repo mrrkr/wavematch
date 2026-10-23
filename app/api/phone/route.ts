@@ -34,6 +34,10 @@ type Entry = {
   /** What Spotify plays after `forTrack` (its queue, then autoplay), matched to Apple Music. */
   up?: { forTrack: string; trackId: string; song: PhoneSong } | null;
   upFor?: string;
+  /** The Apple Music title of the song Spotify is playing (to tell it apart from `up`). */
+  nowFor?: string;
+  nowApple?: string;
+  seenAhead?: string | null;
 };
 const cache = new Map<string, Entry>();
 
@@ -128,6 +132,8 @@ async function poll(req: NextRequest) {
   const picked = cmd && cmd.spotifyId === (track?.id ?? null) ? cmd : null;
 
   let out: Record<string, string> = { song: "" };
+  // Spotify's next song that Apple Music already moved on to (Next pressed on the iPhone).
+  let ahead: string | null = null;
   if (picked) {
     out = last === picked.song ? { song: picked.song } : { ...picked, spotifyId: "", at: "" };
   } else if (track) {
@@ -138,6 +144,7 @@ async function poll(req: NextRequest) {
       out = { ...song };
       // Apple Music already moved on to it by itself (we queued it): don't start it again.
       if (sameTitle(playingTitle, song.apple_title)) out.already = "yes";
+      Object.assign(c, { nowFor: track.id, nowApple: song.apple_title });
     }
 
     // Spotify's next song goes in Apple Music's Up Next, so when this one ends Apple Music plays
@@ -154,6 +161,16 @@ async function poll(req: NextRequest) {
       }
     }
     if (c.up?.forTrack === track.id) Object.assign(out, { up: c.up.song.song, upQuery: c.up.song.query });
+
+    // Next was pressed on the iPhone: Apple Music is on Spotify's next song while Spotify is still on
+    // this one. The website then skips Spotify too, so both play the same song again.
+    if (
+      c.up?.forTrack === track.id &&
+      playingTitle &&
+      sameTitle(playingTitle, c.up.song.apple_title) &&
+      !(c.nowFor === track.id && sameTitle(playingTitle, c.nowApple))
+    )
+      ahead = c.up.trackId;
   }
 
   // Spotify was paused or resumed (on any device): do the same in Apple Music.
@@ -169,9 +186,15 @@ async function poll(req: NextRequest) {
 
   // Let the website know this iPhone is connected (every 20s, or when the song changes).
   if (out.title) Object.assign(c, { title: out.title, artist: out.artist });
-  if (user && (Date.now() - (c.seenAt ?? 0) > 20_000 || c.seenSong !== out.song)) {
-    const presence: Presence = { at: Date.now(), title: out.song ? c.title ?? null : null, artist: out.song ? c.artist ?? null : null, device };
-    Object.assign(c, { seenAt: Date.now(), seenSong: out.song });
+  if (user && (Date.now() - (c.seenAt ?? 0) > 20_000 || c.seenSong !== out.song || c.seenAhead !== ahead)) {
+    const presence: Presence = {
+      at: Date.now(),
+      title: out.song ? c.title ?? null : null,
+      artist: out.song ? c.artist ?? null : null,
+      device,
+      trackId: ahead,
+    };
+    Object.assign(c, { seenAt: Date.now(), seenSong: out.song, seenAhead: ahead });
     await setJSON(presenceKey(user), presence, 60).catch(() => {});
   }
 
