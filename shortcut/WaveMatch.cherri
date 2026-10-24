@@ -31,6 +31,7 @@ repeat i for 5000 {
     // shortcut has started a song: before that, Get Current Song fails (MPCPlayerRequestError
     // 1001) when Apple Music has nothing loaded, and that stops the whole shortcut.
     @now = ""
+    @started = "no"
     if @last contains ":" {
         const current = getCurrentSong()
         const nowTitle = getMusicDetail(current, "Title")
@@ -81,6 +82,7 @@ repeat i for 5000 {
                 if found {
                     // Plays in the background: the Apple Music app never opens.
                     playMusic(found)
+                    @started = "yes"
                 } else {
                     showNotification("Apple Music didn't find {title} by {artist}. Pick another song.", "Not found")
                 }
@@ -100,21 +102,26 @@ repeat i for 5000 {
         }
     }
 
-    // Guest mode: the song after this one goes in Apple Music's Up Next, so Next on the lock
-    // screen (or the song ending) plays it.
+    // The song after this one goes in Apple Music's Up Next, so Next on the lock screen (or the
+    // song ending) plays it. Only once Apple Music reports a song playing, and never in the same
+    // round that starts one: asking while it's still loading fails with MPCPlayerRequestError
+    // 1001, which stops the shortcut. (Starting a song already clears the old Up Next.)
     const up = getValue(data, "up")
     @u = "{up}"
-    if @u != @lastUp {
-        if @u contains ":" {
-            @lastUp = @u
-            const upQuery = getValue(data, "upQuery")
-            const upFound = rawAction("is.workflow.actions.searchitunes", {
-                "WFSearchTerm": "{upQuery}",
-                "WFItemLimit": 1
-            })
-            if upFound {
-                clearUpNext()
-                playNext(upFound)
+    if @started == "no" {
+        if @now != "" {
+            if @u != @lastUp {
+                if @u contains ":" {
+                    @lastUp = @u
+                    const upQuery = getValue(data, "upQuery")
+                    const upFound = rawAction("is.workflow.actions.searchitunes", {
+                        "WFSearchTerm": "{upQuery}",
+                        "WFItemLimit": 1
+                    })
+                    if upFound {
+                        playNext(upFound)
+                    }
+                }
             }
         }
     }

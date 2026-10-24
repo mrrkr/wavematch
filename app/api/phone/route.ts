@@ -39,6 +39,7 @@ type Entry = {
   nowFor?: string;
   nowApple?: string;
   seenAhead?: string | null;
+  upSentFor?: string;
   /** Already written to the database by this server instance. */
   playedFor?: string;
   savedDevice?: string;
@@ -120,9 +121,15 @@ async function poll(req: NextRequest) {
   const user = c.user;
 
   // A song picked on the website, and when the website last changed Spotify's playback (one request).
-  const [cmd, bump] = user
-    ? ((await getManyJSON([commandKey(user), bumpKey(user)]).catch(() => [null, null])) as [Command | null, number | null])
-    : [null, null];
+  const [cmd, bump, upSent, noUp0] = user
+    ? ((await getManyJSON([commandKey(user), bumpKey(user), upSentKey(user), noUpKey(user)]).catch(() => [null, null, null, null])) as [
+        Command | null,
+        number | null,
+        number | null,
+        number | null,
+      ])
+    : [null, null, null, null];
+  const noUp = !!noUp0 || (user ? await crashedAfterUp(user, last, upSent) : false);
   const changedAt = Math.max(cmd?.at ?? 0, Number(bump) || 0);
 
   // Spotify allows each developer account a limited number of requests a day, so the shortcut's
@@ -185,7 +192,13 @@ async function poll(req: NextRequest) {
         // No Up Next this time; Apple Music's autoplay fills the gap until Spotify moves on.
       }
     }
-    if (c.up?.forTrack === track.id) Object.assign(out, { up: c.up.song.song, upQuery: c.up.song.query });
+    if (c.up?.forTrack === track.id && !noUp) {
+      Object.assign(out, { up: c.up.song.song, upQuery: c.up.song.query });
+      if (user && c.upSentFor !== out.up) {
+        c.upSentFor = out.up;
+        await setJSON(upSentKey(user), Date.now(), 300).catch(() => {});
+      }
+    }
 
     // Next was pressed on the iPhone: Apple Music is on Spotify's next song while Spotify is still on
     // this one. The website then skips Spotify too, so both play the same song again.
@@ -240,10 +253,16 @@ async function poll(req: NextRequest) {
 const guestSeen = new Map<string, { at: number; song: string }>();
 const guestCodes = new Map<string, string>();
 const guestDevices = new Map<string, string>();
+const guestUpSent = new Map<string, string>();
 async function guestPoll(id: string, last: string, device: string | null, playingTitle: string) {
   if (!validGuestId(id)) return stop("This shortcut isn't linked. Open WaveMatch on your iPhone, tap the phone button and install it again.");
   const user = guestUser(id);
-  let [cmd] = (await getManyJSON([commandKey(user)]).catch(() => [null])) as [Command | null];
+  let [cmd, upSent, noUp0] = (await getManyJSON([commandKey(user), upSentKey(user), noUpKey(user)]).catch(() => [null, null, null])) as [
+    Command | null,
+    number | null,
+    number | null,
+  ];
+  const noUp = !!noUp0 || (await crashedAfterUp(user, last, upSent));
   let already = false;
   // Apple Music moved on to the queued song by itself (Next on the lock screen, or the song
   // ended): that's now the current song, and the website follows.
@@ -271,7 +290,13 @@ async function guestPoll(id: string, last: string, device: string | null, playin
   const out: Record<string, string> = !cmd ? { song: "" } : last === cmd.song && !already ? { song: cmd.song } : { ...strings(cmd) };
   if (already) out.already = "yes"; // the iPhone is playing it already: don't start it again
   // What to queue after it (the shortcut adds it to Up Next once).
-  if (cmd?.up) Object.assign(out, { up: cmd.up, upQuery: cmd.upQuery ?? "" });
+  if (cmd?.up && !noUp) {
+    Object.assign(out, { up: cmd.up, upQuery: cmd.upQuery ?? "" });
+    if (guestUpSent.get(user) !== cmd.up) {
+      guestUpSent.set(user, cmd.up);
+      await setJSON(upSentKey(user), Date.now(), 300).catch(() => {});
+    }
+  }
   const ctl = await takeJSON<Control>(controlKey(user)).catch(() => null);
   if (ctl && Date.now() - ctl.at < 60_000) out.ctl = ctl.action;
   // The shortcut hasn't started a song yet: Apple Music may have nothing to play or pause.
@@ -293,6 +318,18 @@ async function guestPoll(id: string, last: string, device: string | null, playin
     out.hello = `Connected to WaveMatch guest mode${code ? `, code ${code}` : ""}. Pick songs on WaveMatch${code ? ` (enter ${code} on any other device)` : ""} and they play here. Keep this shortcut running.`;
   }
   return NextResponse.json(out);
+}
+
+// Safety net for queueing the next song in Apple Music (Add to Up Next): if it fails on someone's
+// iPhone, iOS stops the whole shortcut. A shortcut starting over (no song yet) within 2 minutes of
+// being sent a song to queue most likely stopped because of it, so this account gets no more
+// queueing for a day: songs still play, one after another, as WaveMatch sends them.
+const upSentKey = (user: string) => `wm:upsent:${user}`;
+const noUpKey = (user: string) => `wm:noup:${user}`;
+async function crashedAfterUp(user: string, last: string, upSent: number | null) {
+  if (last || !upSent || Date.now() - upSent > 2 * 60_000) return false;
+  await setJSON(noUpKey(user), Date.now(), 24 * 60 * 60).catch(() => {});
+  return true;
 }
 
 const sameTitle = (a?: string | null, b?: string | null) => !!a && !!b && normalize(a) === normalize(b);
