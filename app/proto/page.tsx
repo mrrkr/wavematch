@@ -86,7 +86,7 @@ export default function Proto() {
       setSearching(true);
       setSearchErr("");
       try {
-        const page = await searchTracks(q.trim(), 0, 20);
+        const page = await searchTracks(q.trim(), 0, 10); // Spotify allows at most 10 per search now
         if (n === seq.current) setResults(page.items);
       } catch (e) {
         if (n === seq.current) setSearchErr((e as Error).message || "Spotify search failed.");
