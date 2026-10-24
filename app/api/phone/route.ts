@@ -200,6 +200,8 @@ async function poll(req: NextRequest) {
   // Play/Pause pressed on the website.
   const ctl = user ? await takeJSON<Control>(controlKey(user)).catch(() => null) : null;
   if (ctl && Date.now() - ctl.at < 60_000) out.ctl = ctl.action;
+  // The shortcut hasn't started a song yet: Apple Music may have nothing to play or pause.
+  if (!last) delete out.ctl;
 
   // Let the website know this iPhone is connected (every 20s, or when the song changes).
   if (out.title) Object.assign(c, { title: out.title, artist: out.artist });
@@ -259,6 +261,8 @@ async function guestPoll(id: string, last: string, device: string | null, playin
   if (cmd?.up) Object.assign(out, { up: cmd.up, upQuery: cmd.upQuery ?? "" });
   const ctl = await takeJSON<Control>(controlKey(user)).catch(() => null);
   if (ctl && Date.now() - ctl.at < 60_000) out.ctl = ctl.action;
+  // The shortcut hasn't started a song yet: Apple Music may have nothing to play or pause.
+  if (!last) delete out.ctl;
   const seen = guestSeen.get(user);
   if (already || !seen || Date.now() - seen.at > 20_000 || seen.song !== out.song) {
     guestSeen.set(user, { at: Date.now(), song: out.song });

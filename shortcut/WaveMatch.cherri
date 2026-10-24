@@ -46,16 +46,6 @@ repeat i for 5000 {
         stop()
     }
 
-    // Play/Pause pressed on the website.
-    const ctl = getValue(data, "ctl")
-    @c = "{ctl}"
-    if @c == "pause" {
-        pause()
-    }
-    if @c == "play" {
-        play()
-    }
-
     const song = getValue(data, "song")
     @s = "{song}"
 
@@ -88,6 +78,23 @@ repeat i for 5000 {
                 } else {
                     showNotification("Apple Music didn't find {title} by {artist}. Pick another song.", "Not found")
                 }
+            }
+        }
+    }
+
+    // Play/Pause pressed on the website. Only when Apple Music has a song loaded: with nothing
+    // loaded, Play/Pause fails (MPCPlayerRequestError 1001) and would stop the shortcut.
+    const ctl = getValue(data, "ctl")
+    @c = "{ctl}"
+    if @c contains "p" {
+        const loaded = getCurrentSong()
+        const loadedTitle = getMusicDetail(loaded, "Title")
+        if loadedTitle {
+            if @c == "pause" {
+                pause()
+            }
+            if @c == "play" {
+                play()
             }
         }
     }
