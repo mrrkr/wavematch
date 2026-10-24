@@ -1,6 +1,7 @@
 import { best, normalize } from "./matchCore";
 import { searchItunes } from "./client/itunes";
-import type { Track } from "./client/types";
+import type { AppleSong, Track } from "./client/types";
+import { getManyJSON, setJSON } from "./store";
 
 // A Spotify track, matched to Apple Music, in the shape the WaveMatch Sync shortcut reads:
 //   song   "<spotify id>:<apple id>" (a new value means "play this")
@@ -25,17 +26,35 @@ export function trackFromSpotify(item: any): Track | null {
   };
 }
 
-export async function phoneSong(track: Track, country: string, tag = ""): Promise<Matched> {
-  let hit = null;
-  try {
-    hit =
-      best(track, await searchItunes(`${normalize(track.name)} ${normalize(track.artists[0] || "")}`.trim(), 10, country), 0.62) ??
-      best(track, await searchItunes(`${track.name} ${track.artists[0] || ""}`.trim(), 10, country), 0.62);
-  } catch {
-    // Apple search hiccup: fall back to Spotify's own title below.
+/** Apple Music's version of a song, as found before: by this server (for everyone) or by the
+ *  person's own browser (`user`; Apple's search answers it reliably, while this server's searches
+ *  can be refused, which left Spotify songs with no match). */
+export type AppleMatch = Pick<AppleSong, "id" | "name" | "artist" | "durationMs">;
+const MATCH_DAYS = 30;
+export const matchKey = (trackId: string, user?: string) => (user ? `wm:am:${user}:${trackId}` : `wm:am:${trackId}`);
+export const saveMatch = (trackId: string, m: AppleMatch, user?: string) =>
+  setJSON(matchKey(trackId, user), { id: m.id, name: m.name, artist: m.artist, durationMs: m.durationMs }, MATCH_DAYS * 24 * 60 * 60).catch(() => {});
+
+export async function phoneSong(track: Track, country: string, tag = "", user?: string): Promise<Matched> {
+  const keys = user ? [matchKey(track.id, user), matchKey(track.id)] : [matchKey(track.id)];
+  const known = ((await getManyJSON(keys).catch(() => [])) as (AppleMatch | null)[]).find((m) => m?.id);
+  let hit: AppleMatch | null = known ?? null;
+  if (!hit) {
+    try {
+      hit =
+        best(track, await searchItunes(`${normalize(track.name)} ${normalize(track.artists[0] || "")}`.trim(), 10, country), 0.62) ??
+        best(track, await searchItunes(`${track.name} ${track.artists[0] || ""}`.trim(), 10, country), 0.62);
+    } catch {
+      // Apple refused or hiccuped: the plainer search below usually still finds it on the iPhone.
+    }
+    if (hit) await saveMatch(track.id, hit);
   }
-  const query = hit ? `${hit.name} ${hit.artist}` : `${track.name} ${track.artists[0] || ""}`.trim();
-  const query2 = `${plain(hit?.name ?? track.name)} ${firstArtist(hit?.artist ?? track.artists[0] ?? "")}`.trim();
+  // With Apple's own names the search finds it. Without them, Spotify's "Song - From \"Film\"" or
+  // "Song - Remastered" often finds nothing on Apple, so the plain title and first artist go first.
+  const raw = `${track.name} ${track.artists[0] || ""}`.trim();
+  const simple = `${plain(track.name)} ${firstArtist(track.artists[0] ?? "")}`.trim();
+  const query = hit ? `${hit.name} ${hit.artist}` : simple;
+  const query2 = hit ? `${plain(hit.name)} ${firstArtist(hit.artist)}`.trim() : raw;
   return {
     song: `${tag}${track.id}:${hit?.id ?? "search"}`,
     query,

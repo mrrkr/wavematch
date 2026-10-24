@@ -274,6 +274,32 @@ export default function Dashboard({
 
   /* ───────── iPhone ───────── */
 
+  // Find this song and the next few on Apple Music here (Apple's search always answers this
+  // browser) and tell WaveMatch, so the iPhone searches with Apple's exact names and finds them.
+  const told = useRef(new Set<string>());
+  const upIds = upNext.slice(0, 5).map((t) => t.id).join(",");
+  useEffect(() => {
+    if (!phone.connected) return;
+    const list = [currentRef.current, ...upNextRef.current.slice(0, 5)].filter((t): t is Track => !!t && !told.current.has(t.id));
+    if (!list.length) return;
+    let live = true;
+    (async () => {
+      const items = [];
+      for (const t of list) {
+        const a = await resolveOnApple(t).catch(() => null);
+        if (!live) return;
+        told.current.add(t.id);
+        if (a) items.push({ trackId: t.id, apple: { id: a.id, name: a.name, artist: a.artist, durationMs: a.durationMs } });
+      }
+      if (items.length)
+        fetch("/api/phone/match", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ items }) }).catch(() => null);
+    })();
+    return () => {
+      live = false;
+    };
+  }, [currentId, upIds, phone.connected]);
+
+
   const skippedFor = useRef<string | null>(null);
   useEffect(() => {
     let stopped = false;

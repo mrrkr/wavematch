@@ -40,14 +40,14 @@ export async function POST(req: NextRequest) {
     const playing = now?.status === 200 ? await now.json().catch(() => null) : null;
     const spotifyId: string | null = playing?.item?.id ?? null;
     // Usually the song that was lined up next, already matched.
-    const song = prev?.next?.trackId === track.id ? prev.next.song : await phoneSong(track, country, `web${Date.now()}-`);
+    const song = prev?.next?.trackId === track.id ? prev.next.song : await phoneSong(track, country, `web${Date.now()}-`, user);
     cmd = { ...song, spotifyId, at: Date.now(), trackId: track.id };
   }
 
   cmd.queue = queue.map(({ id, name, artists, album, durationMs }): QueuedTrack => ({ id, name, artists, album, durationMs }));
   const first = queue[0];
   const ready = prev?.next?.trackId === first?.id ? prev?.next : undefined;
-  cmd.next = !first ? undefined : ready ?? { trackId: first.id, song: await phoneSong(first, country, `up${Date.now()}-`) };
+  cmd.next = !first ? undefined : ready ?? { trackId: first.id, song: await phoneSong(first, country, `up${Date.now()}-`, user) };
   await setJSON(commandKey(user), cmd, 6 * 60 * 60);
   if (same) return NextResponse.json({ ok: true, title: cmd.title });
   const art = typeof body.track.artwork === "string" && body.track.artwork.startsWith("https://") ? body.track.artwork : null;

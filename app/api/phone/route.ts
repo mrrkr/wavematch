@@ -245,7 +245,7 @@ async function poll(req: NextRequest) {
         }
         const [n, ...rest] = list;
         if (n) {
-          const song = await phoneSong({ ...n, artwork: null, isrc: null }, country);
+          const song = await phoneSong({ ...n, artwork: null, isrc: null }, country, "", user);
           const { ms, ...fields } = song;
           out = { ...fields };
           songMs = ms;
@@ -266,7 +266,7 @@ async function poll(req: NextRequest) {
       }
       if (before && c.canSkip === false && out.song === last && clock?.trackId) ahead = clock.trackId;
     } else {
-      const { ms, ...song } = await phoneSong(track, country);
+      const { ms, ...song } = await phoneSong(track, country, "", user);
       out = { ...song };
       songMs = ms;
       // Apple Music already moved on to it by itself: don't start it again.
