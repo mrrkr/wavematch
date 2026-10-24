@@ -97,7 +97,7 @@ export default function Dashboard({
   const [manual, setManual] = useState<Manual | null>(null);
   const [song, setSong] = useState<AppleSong | null>(null);
   const [phone, setPhone] = useState<PhoneState>({ connected: false, title: null, artist: null, device: null });
-  // Guest mode: this session's 4-digit code, to join it from another device.
+  // Guest mode: this session's 4-character code, to join it from another device.
   const [code, setCode] = useState<string | null>(null);
   useEffect(() => {
     if (!guest) return;

@@ -31,7 +31,7 @@ async function signed(origin: string, key: string): Promise<Buffer> {
 }
 
 /** Responds with the signed shortcut for `key`. iOS opens it from Safari's downloads into Shortcuts. */
-export async function shortcutResponse(req: NextRequest, key: string) {
+export async function shortcutResponse(req: NextRequest, key: string, name = "WaveMatch-Sync.shortcut") {
   if (!readPhoneKey(key) && !readGuestPhoneKey(key)) {
     return NextResponse.json({ error: "Open WaveMatch on your iPhone and tap the phone button to get your shortcut." }, { status: 400 });
   }
@@ -40,7 +40,7 @@ export async function shortcutResponse(req: NextRequest, key: string) {
     return new NextResponse(new Uint8Array(file), {
       headers: {
         "Content-Type": "application/octet-stream",
-        "Content-Disposition": `attachment; filename="WaveMatch-Sync.shortcut"`,
+        "Content-Disposition": `attachment; filename="${/^[\w-]{1,40}\.shortcut$/.test(name) ? name : "WaveMatch-Sync.shortcut"}"`,
         "Cache-Control": "private, no-store",
       },
     });

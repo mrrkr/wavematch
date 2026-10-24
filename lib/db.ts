@@ -91,7 +91,7 @@ export function recordDevice(a: Account, name: string) {
   });
 }
 
-/** A guest's 4-digit code. */
+/** A guest's 4-character code. */
 export function recordGuestCode(id: string, code: string) {
   later(() => upsert("accounts", { ...account({ id, guest: true }), guest_code: code }, "id"));
 }

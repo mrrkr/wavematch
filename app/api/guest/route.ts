@@ -17,7 +17,7 @@ export async function POST(req: NextRequest) {
   return res;
 }
 
-// This guest's 4-digit code, to join from another device.
+// This guest's 4-character code, to join from another device.
 export async function GET() {
   const id = await guestId();
   if (!id) return NextResponse.json({ error: "Not a guest." }, { status: 401 });

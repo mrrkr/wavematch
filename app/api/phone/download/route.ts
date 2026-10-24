@@ -2,6 +2,7 @@ import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { foreignOrigin } from "@/lib/http";
 import { readGuestPhoneKey, readPhoneKey } from "@/lib/phone";
+import { guestCode } from "@/lib/guestCode";
 import { setJSON, storeConfigured } from "@/lib/store";
 import { downloadKey } from "@/lib/shortcutFile";
 
@@ -14,10 +15,15 @@ export async function POST(req: NextRequest) {
   if (bad) return bad;
   if (!storeConfigured()) return NextResponse.json({ error: "iPhone sync storage isn't set up." }, { status: 501 });
   const key = (await req.json().catch(() => null))?.key;
-  if (typeof key !== "string" || (!readPhoneKey(key) && !readGuestPhoneKey(key))) {
+  const guest = typeof key === "string" ? readGuestPhoneKey(key) : null;
+  if (typeof key !== "string" || (!readPhoneKey(key) && !guest)) {
     return NextResponse.json({ error: "Set up iPhone sync again to get a new shortcut." }, { status: 400 });
   }
   const id = crypto.randomBytes(24).toString("base64url");
   await setJSON(downloadKey(id), key, 15 * 60);
-  return NextResponse.json({ url: `/s/${id}/WaveMatch-Sync.shortcut` }, { headers: { "Cache-Control": "no-store" } });
+  // Named after the account, so it's clear in Shortcuts which one it is: a guest's code
+  // ("WaveMatch-K7QM", to enter on other devices), or Spotify.
+  const code = guest ? await guestCode(guest).catch(() => null) : null;
+  const name = guest ? (code ? `WaveMatch-${code}` : "WaveMatch-Guest") : "WaveMatch-Spotify";
+  return NextResponse.json({ url: `/s/${id}/${name}.shortcut`, name, code }, { headers: { "Cache-Control": "no-store" } });
 }

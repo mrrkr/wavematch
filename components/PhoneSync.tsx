@@ -2,10 +2,12 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CheckIcon, Spinner } from "./Icons";
+import ShortcutQR from "./ShortcutQR";
 
 // "Set up iPhone sync": gives the WaveMatch Sync shortcut its own Spotify grant, then opens a
 // download of a signed shortcut that already carries that (encrypted) key. (Shortcuts' own
 // import-shortcut link only accepts iCloud links, so the file goes through Safari's downloads.)
+// On a computer the same download link is shown as a QR code for the iPhone's camera.
 
 const isIOS = () =>
   typeof navigator !== "undefined" &&
@@ -80,6 +82,7 @@ export default function PhoneSync({ query, guest = false, onClose }: { query: st
 
   // The key never goes in a URL: the server swaps it for a download link that expires in 15 minutes.
   const [fileUrl, setFileUrl] = useState("");
+  const [fileName, setFileName] = useState("WaveMatch-Sync");
   const linkAt = useRef(0);
   const newLink = useCallback(async (): Promise<string> => {
     const res = await fetch("/api/phone/download", {
@@ -91,10 +94,15 @@ export default function PhoneSync({ query, guest = false, onClose }: { query: st
     if (!res.ok || !d?.url) throw new Error(d?.error || "Couldn't prepare the download. Set up iPhone sync again.");
     linkAt.current = Date.now();
     setFileUrl(d.url);
+    if (d.name) setFileName(d.name);
     return d.url;
   }, [key]);
   useEffect(() => {
-    if (key) newLink().catch(() => {});
+    if (!key) return;
+    newLink().catch((e) => setErr((e as Error).message));
+    // Links last 15 minutes; a QR code left on screen gets a new one before that.
+    const t = setInterval(() => newLink().catch(() => {}), 10 * 60_000);
+    return () => clearInterval(t);
   }, [key, newLink]);
   const fresh = () => fileUrl && Date.now() - linkAt.current < 10 * 60_000;
   const [busy, setBusy] = useState(false);
@@ -134,7 +142,7 @@ export default function PhoneSync({ query, guest = false, onClose }: { query: st
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = "WaveMatch-Sync.shortcut";
+      a.download = `${fileName}.shortcut`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -187,8 +195,8 @@ export default function PhoneSync({ query, guest = false, onClose }: { query: st
             )}
             {!ios && (
               <p className="mb-4 rounded-2xl bg-white/5 p-3 text-sm text-white/70">
-                Open <b>{typeof window !== "undefined" ? window.location.host : "this site"}</b> in Safari on your iPhone and tap this
-                button there. The shortcut installs on the phone that does the setup.
+                Setting up from a computer? Go ahead: you&apos;ll get a QR code to scan with your iPhone&apos;s camera, and the shortcut
+                installs on the iPhone.
               </p>
             )}
             {guest ? (
@@ -214,6 +222,35 @@ export default function PhoneSync({ query, guest = false, onClose }: { query: st
                 </a>
               </>
             )}
+          </>
+        ) : !ios ? (
+          <>
+            <div className="flex flex-col items-center">
+              {fileUrl ? (
+                <ShortcutQR url={`${window.location.origin}${fileUrl}`} />
+              ) : (
+                <div className="flex h-[232px] w-[232px] items-center justify-center rounded-2xl bg-white/5">
+                  <Spinner className="h-6 w-6" />
+                </div>
+              )}
+              <p className="mt-3 text-center text-[13px] text-white/50">
+                Installs as <b className="text-white/80">{fileName}</b>, already linked to {guest ? "this WaveMatch" : "your Spotify"}.
+              </p>
+            </div>
+            <ol className="mb-1 mt-5 space-y-2 text-sm text-white/70">
+              <li>
+                <b className="text-white">1.</b> Open the <b>Camera</b> on your iPhone and point it at the code. Tap the link that
+                appears.
+              </li>
+              <li>
+                <b className="text-white">2.</b> Safari asks to download: tap <b>Download</b>. Then tap the download arrow in the address
+                bar, then the file. Shortcuts opens: tap <b>Add Shortcut</b>.
+              </li>
+              <li>
+                <b className="text-white">3.</b> Run it. {guest ? "Songs you pick here start in Apple Music." : "Whatever plays on Spotify starts in Apple Music."}
+              </li>
+            </ol>
+            {err && <p className="mt-3 rounded-2xl border border-apple/30 bg-apple/10 p-3 text-center text-sm text-white/80">{err}</p>}
           </>
         ) : (
           <>

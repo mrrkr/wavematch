@@ -182,7 +182,7 @@ export function CodeEntry({ onJoined, label = "Have a code? Connect to it" }: { 
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const join = async (value: string) => {
-    if (!/^\d{4}$/.test(value) || busy) return;
+    if (!/^[0-9A-Z]{4}$/.test(value) || busy) return;
     setBusy(true);
     setErr("");
     const res = await fetch("/api/guest/join", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: value }) }).catch(() => null);
@@ -200,22 +200,24 @@ export function CodeEntry({ onJoined, label = "Have a code? Connect to it" }: { 
   return (
     <div className="mt-3 w-full">
       <label className="block text-center text-[13px] text-label2" htmlFor="wm-code">
-        Enter the 4-digit code shown on your other device
+        Enter the 4-character code shown on your other device
       </label>
       <div className="mt-2 flex gap-2">
         <input
           id="wm-code"
           autoFocus
-          inputMode="numeric"
-          autoComplete="one-time-code"
+          autoCapitalize="characters"
+          autoCorrect="off"
+          spellCheck={false}
+          autoComplete="off"
           maxLength={4}
           value={code}
           onChange={(e) => {
-            const v = e.target.value.replace(/\D/g, "").slice(0, 4);
+            const v = e.target.value.toUpperCase().replace(/[^0-9A-Z]/g, "").slice(0, 4);
             setCode(v);
             if (v.length === 4) join(v);
           }}
-          placeholder="0000"
+          placeholder="K7QM"
           className="h-[50px] min-w-0 flex-1 rounded-[14px] bg-white/[0.08] text-center text-[24px] font-semibold tracking-[0.5em] outline-none ring-1 ring-white/10 placeholder:text-white/20 focus:ring-white/30"
         />
         <button
