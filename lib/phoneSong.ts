@@ -5,8 +5,12 @@ import type { Track } from "./client/types";
 // A Spotify track, matched to Apple Music, in the shape the WaveMatch Sync shortcut reads:
 //   song   "<spotify id>:<apple id>" (a new value means "play this")
 //   query  "<title> <artist>" as Apple names it, for the shortcut's Search iTunes Store step
+//   query2 a plainer search ("<title> <first artist>", no "(feat. …)" or " - Remastered"), tried
+//          when the first finds nothing; "" when it would be the same
 //   apple_title / url  Apple's title (to check what's playing) and the song's Apple Music link
-export type PhoneSong = { song: string; query: string; apple_title: string; url: string; title: string; artist: string };
+export type PhoneSong = { song: string; query: string; query2: string; apple_title: string; url: string; title: string; artist: string };
+/** A song for the iPhone, and how long Apple Music's version of it is (0 if unknown). */
+export type Matched = PhoneSong & { ms: number };
 
 export function trackFromSpotify(item: any): Track | null {
   if (item?.type !== "track" || !item.id) return null;
@@ -21,7 +25,7 @@ export function trackFromSpotify(item: any): Track | null {
   };
 }
 
-export async function phoneSong(track: Track, country: string, tag = ""): Promise<PhoneSong> {
+export async function phoneSong(track: Track, country: string, tag = ""): Promise<Matched> {
   let hit = null;
   try {
     hit =
@@ -31,16 +35,30 @@ export async function phoneSong(track: Track, country: string, tag = ""): Promis
     // Apple search hiccup: fall back to Spotify's own title below.
   }
   const query = hit ? `${hit.name} ${hit.artist}` : `${track.name} ${track.artists[0] || ""}`.trim();
+  const query2 = `${plain(hit?.name ?? track.name)} ${firstArtist(hit?.artist ?? track.artists[0] ?? "")}`.trim();
   return {
     song: `${tag}${track.id}:${hit?.id ?? "search"}`,
     query,
+    query2: query2.toLowerCase() === query.toLowerCase() ? "" : query2,
     apple_title: hit ? hit.name : track.name,
     // Fallback for the shortcut: opens the song (or a search for it) in the Apple Music app.
     url: hit ? `https://music.apple.com/${country}/song/${hit.id}` : `https://music.apple.com/${country}/search?term=${encodeURIComponent(query)}`,
     title: track.name,
     artist: track.artists.join(", "),
+    // Apple Music's own length, so the next song starts when this one really ends there.
+    ms: hit?.durationMs || track.durationMs || 0,
   };
 }
+
+/** "Song (feat. X) - Remastered 2011" → "Song", keeping letters of any script. */
+const plain = (title: string) =>
+  title
+    .replace(/\s*[(\[].*?[)\]]/g, "")
+    .replace(/\s+-\s+.*$/, "")
+    .replace(/\s+/g, " ")
+    .trim() || title;
+/** "A, B & C" → "A". */
+const firstArtist = (artist: string) => artist.split(/\s*(?:,|&|\bfeat\.?|\bft\.?)\s*/i)[0]?.trim() || artist;
 
 export const countryOf = (headers: Headers) => (headers.get("x-vercel-ip-country") || "us").toLowerCase();
 
@@ -55,19 +73,57 @@ export const bumpKey = (user: string) => `wm:bump:${user}`;
 export const controlKey = (user: string) => `wm:ctl:${user}`;
 export type Control = { action: "pause" | "play"; at: number };
 
-export type Presence = { at: number; title: string | null; artist: string | null; device?: string | null; trackId?: string | null };
+export type Presence = {
+  at: number;
+  title: string | null;
+  artist: string | null;
+  device?: string | null;
+  /** WaveMatch's id for the song the iPhone is on (website picks), or the Spotify song it moved on to. */
+  trackId?: string | null;
+  /** The iPhone moved on to `trackId` before Spotify did, and only the website can move Spotify. */
+  ahead?: boolean;
+  /** When the song started on the iPhone (estimated), how long Apple Music's version is, and
+   *  whether it's paused (from the website). */
+  songAt?: number;
+  songMs?: number;
+  paused?: boolean;
+};
+
+/** A song waiting its turn: just enough to match it to Apple Music and show it. */
+export type QueuedTrack = Pick<Track, "id" | "name" | "artists" | "album" | "durationMs">;
 // A song sent from the website. It wins until Spotify moves to a different track.
 export type Command = PhoneSong & {
   spotifyId: string | null;
   at: number;
   /** WaveMatch's id for this song, so the website knows which one the iPhone is on. */
   trackId?: string;
-  /** Guest mode: the song after this one, queued in Apple Music's Up Next on the iPhone so its
-   *  lock-screen Next button (or the song ending) goes there. */
-  up?: string;
-  upQuery?: string;
-  upAppleTitle?: string;
-  upTitle?: string;
-  upArtist?: string;
-  upTrackId?: string;
+  /** Apple Music's length of this song. */
+  ms?: number;
+  /** What plays after it, in order (the website's Up Next). The server moves on to the first one
+   *  when this song ends on the iPhone, so it keeps going with the website closed. */
+  queue?: QueuedTrack[];
+  /** queue[0], already matched to Apple Music. */
+  next?: { trackId: string; song: Matched };
 };
+
+/** The song the iPhone is playing and when it started there (estimated), so WaveMatch knows when
+ *  Apple Music gets to the end of it (`ms`, Apple's length). `paused`: when Pause was pressed on the
+ *  website. `seen`: the iPhone reported this song's title playing (so a different title later means
+ *  Next was pressed there). */
+export type Clock = {
+  song: string;
+  at: number;
+  ms: number;
+  paused?: number;
+  seen?: boolean;
+  /** It ended with nothing to play after it (when we last looked). */
+  done?: number;
+  /** With Spotify, when Apple Music finished first and the iPhone went on to Spotify's next songs
+   *  before Spotify did: the song it's on, Spotify's song back then, the ones played since, and
+   *  what's left of Spotify's queue. */
+  trackId?: string;
+  from?: string;
+  led?: string[];
+  queue?: QueuedTrack[];
+};
+export const clockKey = (user: string) => `wm:clock:${user}`;

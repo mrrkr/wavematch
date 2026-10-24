@@ -32,7 +32,7 @@ export type PlayerState = {
   playing: boolean;
   /** Music is audibly playing somewhere (drives the waveform). */
   live: boolean;
-  /** Spotify's playback position, read at `at`. */
+  /** The playback position, read at `at`: Spotify's, or without Spotify the iPhone's in Apple Music. */
   progressMs: number;
   at: number;
   upNext: Track[];
@@ -72,12 +72,12 @@ function Progress({ p, c, compact = false }: P & { compact?: boolean }) {
   const dur = p.track?.durationMs ?? 0;
   const [, tick] = useState(0);
   useEffect(() => {
-    if (!p.playing || p.manual) return;
+    if (!p.playing) return;
     const t = setInterval(() => tick((n) => n + 1), 1000);
     return () => clearInterval(t);
-  }, [p.playing, p.manual]);
-  if (p.manual || !dur) return compact ? null : <div className="h-[30px]" />;
-  const ms = Math.min(dur, p.progressMs + (p.playing ? Date.now() - p.at : 0));
+  }, [p.playing]);
+  if (!dur) return compact ? null : <div className="h-[30px]" />;
+  const ms = Math.max(0, Math.min(dur, p.progressMs + (p.playing ? Date.now() - p.at : 0)));
   const pct = (ms / dur) * 100;
   return (
     <div className={compact ? "flex w-full items-center gap-2 text-[11px] tabular-nums text-label2" : ""}>
@@ -91,6 +91,8 @@ function Progress({ p, c, compact = false }: P & { compact?: boolean }) {
         value={ms}
         style={{ ["--p" as any]: `${pct}%` }}
         onChange={(e) => c.seek(Number(e.target.value))}
+        // Without Spotify the song plays in Apple Music on the iPhone, which can't be moved from here.
+        disabled={p.manual}
         aria-label="Seek"
       />
       {compact ? (

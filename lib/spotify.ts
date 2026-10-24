@@ -19,8 +19,9 @@ export const SCOPES = [
   "user-modify-playback-state",
 ].join(" ");
 
-// The iPhone shortcut only reads what's playing.
-export const PHONE_SCOPES = ["user-read-currently-playing", "user-read-playback-state"].join(" ");
+// The iPhone shortcut reads what's playing, and moves Spotify on to the next song when Apple Music
+// finishes one first (Spotify paused, or its version of the song is longer).
+export const PHONE_SCOPES = ["user-read-currently-playing", "user-read-playback-state", "user-modify-playback-state"].join(" ");
 
 export function env(name: string): string {
   const v = process.env[name]?.trim();

@@ -23,6 +23,11 @@ export async function GET() {
     artist: connected ? p!.artist : null,
     device: connected ? p!.device ?? null : null,
     trackId: connected ? p!.trackId ?? null : null,
+    ahead: connected && !!p!.ahead,
+    // The iPhone's song: when it started there, and how long Apple Music's version is.
+    songAt: connected ? p!.songAt ?? null : null,
+    songMs: connected ? p!.songMs ?? null : null,
+    paused: connected && !!p!.paused,
     // When the shortcut last started (its first check-in), and on which device.
     startedAt: start?.at ?? null,
     startedOn: start?.device ?? null,

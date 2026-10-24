@@ -24,7 +24,11 @@ const api = "__WAVEMATCH_ORIGIN__/api/phone"
 const device = getDeviceDetail("Device Name")
 
 @last = ""
-@lastUp = ""
+// A song Apple Music couldn't find: the server then moves on to the next one.
+@missed = ""
+// Whether this shortcut has started a song in Apple Music yet (Play/Pause and Get Current Song
+// fail with MPCPlayerRequestError 1001 when Apple Music has nothing loaded, which stops the shortcut).
+@began = "no"
 @first = "yes"
 // The server says whether to read what Apple Music is playing (`watch`). It does in guest mode;
 // with Spotify it doesn't, because with Spotify also on the iPhone, Apple Music can lose its song
@@ -32,10 +36,9 @@ const device = getDeviceDetail("Device Name")
 @watch = "no"
 repeat i for 5000 {
     // What Apple Music is playing now, so WaveMatch notices Next on the lock screen. Only once this
-    // shortcut has started a song: before that, Get Current Song fails the same way.
+    // shortcut has started a song.
     @now = ""
-    @started = "no"
-    if @last contains ":" {
+    if @began == "yes" {
         if @watch == "yes" {
             const current = getCurrentSong()
             const nowTitle = getMusicDetail(current, "Title")
@@ -46,7 +49,8 @@ repeat i for 5000 {
         "Authorization": "Bearer {@key}",
         "X-WaveMatch-Last": "{@last}",
         "X-WaveMatch-Device": "{device}",
-        "X-WaveMatch-Now": "{@now}"
+        "X-WaveMatch-Now": "{@now}",
+        "X-WaveMatch-Missed": "{@missed}"
     })
     const data = getDictionary(res)
     const watchNow = getValue(data, "watch")
@@ -77,11 +81,11 @@ repeat i for 5000 {
             @a = "{already}"
             // "already": Apple Music moved on to this song by itself; nothing to start.
             if @a != "yes" {
-                // Starting a song replaces Apple Music's Up Next, so queue the next one again after.
-                @lastUp = ""
                 const query = getValue(data, "query")
+                const query2 = getValue(data, "query2")
                 const title = getValue(data, "title")
                 const artist = getValue(data, "artist")
+                @ok = "no"
                 const found = rawAction("is.workflow.actions.searchitunes", {
                     "WFSearchTerm": "{query}",
                     "WFItemLimit": 1
@@ -89,9 +93,27 @@ repeat i for 5000 {
                 if found {
                     // Plays in the background: the Apple Music app never opens.
                     playMusic(found)
-                    @started = "yes"
-                } else {
-                    showNotification("Apple Music didn't find {title} by {artist}. Pick another song.", "Not found")
+                    @ok = "yes"
+                    @began = "yes"
+                }
+                // Nothing under Apple's full name: try the plain one (title and first artist only).
+                @q2 = "{query2}"
+                if @ok == "no" {
+                    if @q2 != "" {
+                        const found2 = rawAction("is.workflow.actions.searchitunes", {
+                            "WFSearchTerm": "{query2}",
+                            "WFItemLimit": 1
+                        })
+                        if found2 {
+                            playMusic(found2)
+                            @ok = "yes"
+                            @began = "yes"
+                        }
+                    }
+                }
+                if @ok == "no" {
+                    @missed = @s
+                    showNotification("Apple Music didn't find {title} by {artist} (searched: {query}). Going on to the next song.", "Not found")
                 }
             }
         }
@@ -100,7 +122,7 @@ repeat i for 5000 {
     // Play/Pause pressed on the website. Only once a song was started, for the same reason.
     const ctl = getValue(data, "ctl")
     @c = "{ctl}"
-    if @last contains ":" {
+    if @began == "yes" {
         if @c == "pause" {
             pause()
         }
@@ -109,28 +131,13 @@ repeat i for 5000 {
         }
     }
 
-    // The song after this one goes in Apple Music's Up Next, so Next on the lock screen (or the
-    // song ending) plays it. Only once Apple Music reports a song playing, and never in the same
-    // round that starts one: asking while it's still loading fails with MPCPlayerRequestError
-    // 1001, which stops the shortcut. (Starting a song already clears the old Up Next.)
-    const up = getValue(data, "up")
-    @u = "{up}"
-    if @started == "no" {
-        if @now != "" {
-            if @u != @lastUp {
-                if @u contains ":" {
-                    @lastUp = @u
-                    const upQuery = getValue(data, "upQuery")
-                    const upFound = rawAction("is.workflow.actions.searchitunes", {
-                        "WFSearchTerm": "{upQuery}",
-                        "WFItemLimit": 1
-                    })
-                    if upFound {
-                        playNext(upFound)
-                    }
-                }
-            }
-        }
+    // The server says to check in sooner when the song is about to end, so the next one starts on time.
+    const waitNow = getValue(data, "wait")
+    @w = "{waitNow}"
+    if @w == "" {
+        wait(4)
+    } else {
+        const soon = getNumbers(waitNow)
+        wait(soon)
     }
-    wait(4)
 }

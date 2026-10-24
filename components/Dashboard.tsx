@@ -290,19 +290,35 @@ export default function Dashboard({
             const name = s.device || "Your iPhone";
             toast(guest ? `${name} is connected. Songs you pick here play in Apple Music on it.` : `${name} is connected. Apple Music on it follows your Spotify.`);
           }
-          // Guest mode: the iPhone moved on to the queued song by itself (its Next button, or the
-          // song ended). Follow it here, and queue the one after.
           const m = manualRef.current;
-          if (guest && m && s.trackId && m.tracks[m.index + 1]?.id === s.trackId) {
-            const index = m.index + 1;
-            setManual({ ...m, index, playing: true, at: Date.now(), pos: 0 });
-            sendRef.current(m.tracks[index], m.tracks[index + 1], true);
-            if (guest) rememberGuestPlay(m.tracks[index]);
+          if (m && s.trackId) {
+            const now = m.tracks[m.index];
+            // The iPhone moved on through Up Next by itself (the song ended there, or Next was
+            // pressed on it): follow it here.
+            const index = now?.id === s.trackId ? m.index : m.tracks.findIndex((t, i) => i > m.index && t.id === s.trackId);
+            const songMs = Number(s.songMs) || 0;
+            const songAt = Number(s.songAt) || 0;
+            if (index > m.index) {
+              const tracks = songMs ? m.tracks.map((t, i) => (i === index ? { ...t, durationMs: songMs } : t)) : m.tracks;
+              setManual({ ...m, tracks, index, playing: true, at: songAt || Date.now(), pos: 0 });
+              if (guest) rememberGuestPlay(m.tracks[index]);
+            } else if (index === m.index && m.playing && !s.paused && songAt) {
+              // Same song: keep the time and length exactly as Apple Music has them.
+              const off = Math.abs(m.at - m.pos - songAt) > 1500;
+              const longer = songMs && Math.abs((now.durationMs || 0) - songMs) > 1000;
+              if (off || longer)
+                setManual({
+                  ...m,
+                  tracks: longer ? m.tracks.map((t, i) => (i === index ? { ...t, durationMs: songMs } : t)) : m.tracks,
+                  at: songAt,
+                  pos: 0,
+                });
+            }
           }
-          // Spotify mode: Next was pressed on the iPhone, so Apple Music is already on Spotify's
-          // next song. Skip Spotify too, and both play the same song again.
+          // Spotify mode: the iPhone finished a song before Spotify did and went on to Spotify's
+          // next one, and only this page can move Spotify (older iPhone sign-ins): skip it too.
           const cur = pbRef.current?.track?.id;
-          if (!guest && !m && s.trackId && cur && s.trackId !== cur && skippedFor.current !== s.trackId) {
+          if (!m && s.ahead && s.trackId && cur && s.trackId !== cur && skippedFor.current !== s.trackId) {
             skippedFor.current = s.trackId;
             implRef.current.next();
           }
@@ -326,22 +342,20 @@ export default function Dashboard({
   const phoneControl = (action: "pause" | "play") =>
     fetch("/api/phone/control", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action }) }).catch(() => null);
 
-  /** `next` (guest mode) is queued in Apple Music's Up Next, so Next on the iPhone goes there.
-   *  `keep`: the iPhone is already on `track`; only update what's queued after it. */
+  /** `queue`: what plays after it, in order. WaveMatch moves the iPhone on to each one as the song
+   *  before ends there, even with this page closed. `keep`: the iPhone is already on `track`; only
+   *  what comes after it changes. */
   const sendToPhone = useCallback(
-    async (track: Track, next?: Track | null, keep = false) => {
+    async (track: Track, queue: Track[] = [], keep = false) => {
       const res = await fetch("/api/phone/send", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ track, next: next ?? null, keep }),
+        body: JSON.stringify({ track, queue: queue.slice(0, 30).map(({ id, name, artists, album, durationMs }) => ({ id, name, artists, album, durationMs })), keep }),
       }).catch(() => null);
       if (!res?.ok) toast("Couldn't reach your iPhone. Is WaveMatch Sync running?", "error");
     },
     [toast],
   );
-
-  const sendRef = useRef(sendToPhone);
-  sendRef.current = sendToPhone;
 
   /* ───────── Actions ───────── */
 
@@ -372,7 +386,7 @@ export default function Dashboard({
 
   const startManual = (tracks: Track[], index: number) => {
     setManual({ tracks, index, playing: true, at: Date.now(), pos: 0 });
-    sendToPhone(tracks[index], guest ? tracks[index + 1] : null);
+    sendToPhone(tracks[index], tracks.slice(index + 1));
     if (guest) rememberGuestPlay(tracks[index]);
   };
 
@@ -381,12 +395,11 @@ export default function Dashboard({
     const t = manual?.playing ? manual.tracks[manual.index] : null;
     if (!manual || !t?.durationMs || manual.index + 1 >= manual.tracks.length) return;
     const left = t.durationMs - manual.pos - (Date.now() - manual.at);
-    // A little extra: the iPhone starts each song a few seconds after it's picked here. In guest
-    // mode the iPhone moves on by itself (the next song is in its Up Next) and this page follows,
-    // so this is only a fallback.
-    const timer = setTimeout(() => implRef.current.next(), Math.max(1000, left + (guest ? 25_000 : 3000)));
+    // WaveMatch moves the iPhone on by itself when the song ends there, and this page follows it;
+    // this is only in case the iPhone stops checking in.
+    const timer = setTimeout(() => implRef.current.next(), Math.max(1000, left + 25_000));
     return () => clearTimeout(timer);
-  }, [manual, guest]);
+  }, [manual]);
 
   const play: OnPlay = useCallback(
     async (tracks, i, _label, opts) => {
@@ -489,7 +502,7 @@ export default function Dashboard({
         setSimilarBusy(false);
         if (!more.length) return toast("Couldn't find more songs like this one. Try searching instead.", "error");
         setManual((cur) => (cur ? { ...cur, tracks: [...cur.tracks.slice(0, cur.index + 1), ...more] } : cur));
-        sendToPhone(t, more[0], true); // the iPhone's Up Next changes too
+        sendToPhone(t, more, true); // the iPhone goes through them too
         toast(radio ? `Added ${more.length} songs like this to Up Next.` : `Added ${more.length} songs by ${t.artists[0]} to Up Next.`);
         return;
       }
@@ -587,8 +600,9 @@ export default function Dashboard({
       resolving: false,
       playing,
       live: playing,
-      progressMs: manual ? 0 : pb?.progressMs ?? 0,
-      at: manual ? Date.now() : pb?.at ?? Date.now(),
+      // Without Spotify: how far the iPhone is into the song (its time, as Apple Music has it).
+      progressMs: manual ? manual.pos : pb?.progressMs ?? 0,
+      at: manual ? manual.at : pb?.at ?? Date.now(),
       upNext: manual ? manual.tracks.slice(manual.index + 1, manual.index + 31) : upNext,
       device: pb?.device ?? null,
       shuffle: !!pb?.shuffle,
