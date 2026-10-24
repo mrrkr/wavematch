@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
-import { getJSON, storeConfigured } from "@/lib/store";
-import { presenceKey, type Presence } from "@/lib/phoneSong";
+import { getManyJSON, storeConfigured } from "@/lib/store";
+import { presenceKey, startKey, type Presence } from "@/lib/phoneSong";
 import { currentUser } from "@/lib/who";
 
 export const dynamic = "force-dynamic";
@@ -11,7 +11,10 @@ export async function GET() {
   const who = await currentUser();
   const user = who?.id;
   if (!user) return NextResponse.json({ configured: true, connected: false }, { status: 401 });
-  const p = await getJSON<Presence>(presenceKey(user)).catch(() => null);
+  const [p, start] = (await getManyJSON([presenceKey(user), startKey(user)]).catch(() => [null, null])) as [
+    Presence | null,
+    { at: number; device: string | null } | null,
+  ];
   const connected = !!p && Date.now() - p.at < 45_000;
   return NextResponse.json({
     configured: true,
@@ -20,5 +23,8 @@ export async function GET() {
     artist: connected ? p!.artist : null,
     device: connected ? p!.device ?? null : null,
     trackId: connected ? p!.trackId ?? null : null,
+    // When the shortcut last started (its first check-in), and on which device.
+    startedAt: start?.at ?? null,
+    startedOn: start?.device ?? null,
   });
 }

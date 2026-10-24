@@ -7,7 +7,7 @@ import { guestCode, spotifyCode } from "@/lib/guestCode";
 import { normalize } from "@/lib/matchCore";
 import { recordDevice, recordPlay } from "@/lib/db";
 import { getJSON, getManyJSON, setJSON, takeJSON } from "@/lib/store";
-import { bumpKey, controlKey, type Control, type PhoneSong, commandKey, countryOf, phoneSong, presenceKey, trackFromSpotify, type Command, type Presence } from "@/lib/phoneSong";
+import { bumpKey, startKey, controlKey, type Control, type PhoneSong, commandKey, countryOf, phoneSong, presenceKey, trackFromSpotify, type Command, type Presence } from "@/lib/phoneSong";
 
 export const dynamic = "force-dynamic";
 
@@ -254,6 +254,7 @@ async function poll(req: NextRequest) {
 
   // Shown once when the shortcut starts, with the account's code.
   if (!last) {
+    if (user) await noteStart(user, device);
     if (user && !c.code) c.code = (await spotifyCode(user).catch(() => null)) ?? undefined;
     const id = c.code ? ` (code ${c.code})` : "";
     out.hello = track
@@ -327,12 +328,22 @@ async function guestPoll(id: string, last: string, device: string | null, playin
     await setJSON(presenceKey(user), presence, 60).catch(() => {});
   }
   if (!last) {
+    await noteStart(user, device);
     // First check-in: say which guest session this is, and its code for other devices.
     const code = guestCodes.get(user) ?? (await guestCode(id).catch(() => null));
     if (code) guestCodes.set(user, code);
     out.hello = `Connected to WaveMatch guest mode${code ? `, code ${code}` : ""}. Pick songs on WaveMatch${code ? ` (enter ${code} on any other device)` : ""} and they play here. Keep this shortcut running.`;
   }
   return NextResponse.json(out);
+}
+
+// The shortcut just started (no song yet): tell the website, which then shows "Connected" with
+// the iPhone's name and closes the setup window. Once a minute at most while it waits for a song.
+const startNoted = new Map<string, number>();
+async function noteStart(user: string, device: string | null) {
+  if (Date.now() - (startNoted.get(user) ?? 0) < 60_000) return;
+  startNoted.set(user, Date.now());
+  await setJSON(startKey(user), { at: Date.now(), device }, 10 * 60).catch(() => {});
 }
 
 // Safety net for queueing the next song in Apple Music (Add to Up Next): if it fails on someone's

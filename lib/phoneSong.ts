@@ -46,6 +46,8 @@ export const countryOf = (headers: Headers) => (headers.get("x-vercel-ip-country
 
 // Store keys, per Spotify user.
 export const presenceKey = (user: string) => `wm:phone:${user}`;
+/** When the shortcut last started running (its first check-in), so the website can say "Connected". */
+export const startKey = (user: string) => `wm:start:${user}`;
 export const commandKey = (user: string) => `wm:cmd:${user}`;
 // Play/Pause pressed on the website, picked up once by the shortcut.
 /** When the website last changed what Spotify plays (next, play, pause…), so the iPhone looks again. */

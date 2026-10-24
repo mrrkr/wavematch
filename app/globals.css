@@ -108,6 +108,18 @@ body {
     background: radial-gradient(26rem 32rem at 50% 50%, rgba(0, 0, 0, 0.9), rgba(0, 0, 0, 0.6) 55%, transparent);
   }
 }
+/* iPhone sync: the "Connected" tick draws itself, then the window leaves. */
+.wm-ok-pop { animation: wm-ok-pop 0.55s cubic-bezier(0.34, 1.56, 0.64, 1) both; }
+@keyframes wm-ok-pop { from { transform: scale(0.6); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+.wm-ok-ring { stroke-dasharray: 202; stroke-dashoffset: 202; animation: wm-ok-draw 0.6s 0.1s cubic-bezier(0.65, 0, 0.35, 1) forwards; }
+.wm-ok-tick { stroke-dasharray: 48; stroke-dashoffset: 48; animation: wm-ok-draw 0.35s 0.6s cubic-bezier(0.65, 0, 0.35, 1) forwards; }
+@keyframes wm-ok-draw { to { stroke-dashoffset: 0; } }
+.wm-ok-text { animation: wm-rise 0.6s 0.45s cubic-bezier(0.32, 0.72, 0, 1) both; }
+.wm-leave { animation: wm-leave 0.4s ease-in forwards; }
+@keyframes wm-leave { to { opacity: 0; transform: scale(0.96) translateY(10px); } }
+.wm-fade-out { animation: wm-fade-out 0.4s ease-in forwards; }
+@keyframes wm-fade-out { to { opacity: 0; } }
+
 @keyframes wm-drift {
   from { transform: translate3d(-2%, -1%, 0) scale(1); }
   to { transform: translate3d(2%, 2%, 0) scale(1.06); }
@@ -121,7 +133,8 @@ body {
   to { opacity: 1; transform: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .wm-onb-bg, .wm-rise { animation: none; }
+  .wm-onb-bg, .wm-rise, .wm-ok-pop, .wm-ok-text, .wm-leave { animation: none; }
+  .wm-ok-ring, .wm-ok-tick { animation: none; stroke-dashoffset: 0; }
 }
 
 input[type="range"].wm-range {
