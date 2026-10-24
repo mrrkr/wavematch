@@ -30,6 +30,13 @@ const securityHeaders = [
 const nextConfig = {
   images: { unoptimized: true },
   poweredByHeader: false,
+  // The prototype page, also at the address Rick asked for.
+  async redirects() {
+    return [
+      { source: "/PROTO.html", destination: "/proto", permanent: false },
+      { source: "/proto.html", destination: "/proto", permanent: false },
+    ];
+  },
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },

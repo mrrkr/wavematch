@@ -3,6 +3,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { PHONE_SCOPES, SCOPES, USER_CLIENT_ID, redirectUri } from "@/lib/spotify";
 import { PURPOSE_COOKIE, STATE_COOKIE, VERIFIER_COOKIE, cookieOptions } from "@/lib/session";
 
+const RETURN_COOKIE = "wm_return";
+
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
@@ -26,5 +28,8 @@ export async function GET(req: NextRequest) {
   // ?for=phone: a separate grant for the iPhone shortcut, so it never fights the browser over refresh tokens.
   if (forPhone) res.cookies.set(PURPOSE_COOKIE, "phone", { ...cookieOptions, maxAge: 600 });
   else res.cookies.delete(PURPOSE_COOKIE);
+  // ?return=proto: come back to the prototype page (/proto) after signing in.
+  if (req.nextUrl.searchParams.get("return") === "proto") res.cookies.set(RETURN_COOKIE, "proto", { ...cookieOptions, maxAge: 600 });
+  else res.cookies.delete(RETURN_COOKIE);
   return res;
 }

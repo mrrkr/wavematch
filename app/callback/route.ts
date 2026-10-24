@@ -10,7 +10,13 @@ export const dynamic = "force-dynamic";
 export async function GET(req: NextRequest) {
   const { searchParams } = req.nextUrl;
   const origin = req.nextUrl.origin;
-  const back = (q: string) => NextResponse.redirect(`${appUrl(origin)}/${q}`);
+  // Signed in from the prototype page: back there (not for the iPhone's own sign-in).
+  const ret = req.cookies.get("wm_return")?.value === "proto" && req.cookies.get(PURPOSE_COOKIE)?.value !== "phone" ? "proto" : "";
+  const back = (q: string) => {
+    const res = NextResponse.redirect(`${appUrl(origin)}/${ret}${q}`);
+    res.cookies.delete("wm_return");
+    return res;
+  };
 
   if (searchParams.get("error")) return back("?error=spotify_denied");
 
