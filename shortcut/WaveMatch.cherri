@@ -26,16 +26,21 @@ const device = getDeviceDetail("Device Name")
 @last = ""
 @lastUp = ""
 @first = "yes"
+// The server says whether to read what Apple Music is playing (`watch`). It does in guest mode;
+// with Spotify it doesn't, because with Spotify also on the iPhone, Apple Music can lose its song
+// and Get Current Song then fails (MPCPlayerRequestError 1001), which stops the shortcut.
+@watch = "no"
 repeat i for 5000 {
     // What Apple Music is playing now, so WaveMatch notices Next on the lock screen. Only once this
-    // shortcut has started a song: before that, Get Current Song fails (MPCPlayerRequestError
-    // 1001) when Apple Music has nothing loaded, and that stops the whole shortcut.
+    // shortcut has started a song: before that, Get Current Song fails the same way.
     @now = ""
     @started = "no"
     if @last contains ":" {
-        const current = getCurrentSong()
-        const nowTitle = getMusicDetail(current, "Title")
-        @now = "{nowTitle}"
+        if @watch == "yes" {
+            const current = getCurrentSong()
+            const nowTitle = getMusicDetail(current, "Title")
+            @now = "{nowTitle}"
+        }
     }
     const res = downloadURL(api, {
         "Authorization": "Bearer {@key}",
@@ -44,6 +49,8 @@ repeat i for 5000 {
         "X-WaveMatch-Now": "{@now}"
     })
     const data = getDictionary(res)
+    const watchNow = getValue(data, "watch")
+    @watch = "{watchNow}"
 
     const stopNow = getValue(data, "stop")
     @st = "{stopNow}"

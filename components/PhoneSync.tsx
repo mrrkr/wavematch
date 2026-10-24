@@ -58,8 +58,7 @@ export default function PhoneSync({ query, guest = false, onClose }: { query: st
   const [guestErr, setGuestErr] = useState("");
   const [code, setCode] = useState<string | null>(null);
   useEffect(() => {
-    if (!guest) return;
-    fetch("/api/guest", { cache: "no-store" })
+    fetch("/api/account/code", { cache: "no-store" })
       .then((r) => r.json())
       .then((d) => setCode(d?.code ?? null))
       .catch(() => {});
@@ -172,10 +171,12 @@ export default function PhoneSync({ query, guest = false, onClose }: { query: st
           </div>
         </div>
 
-        {guest && code && (
+        {code && (
           <div className="mb-4 flex items-center justify-between gap-3 rounded-2xl bg-white/5 p-3">
             <span className="text-sm text-white/70">
-              Your code. The shortcut shows it too. Enter it on another device to control this iPhone from there.
+              {guest
+                ? "Your code. The shortcut shows it too. Enter it on another device to control this iPhone from there."
+                : "Your code. The shortcut is named after it and shows it when it starts."}
             </span>
             <span className="shrink-0 text-[28px] font-bold tracking-[0.18em] tabular-nums">{code}</span>
           </div>

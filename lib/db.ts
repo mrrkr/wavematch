@@ -29,6 +29,19 @@ async function upsert(table: string, rows: object, onConflict: string, ignore = 
   if (!res.ok) console.error(`supabase ${table} ${res.status}: ${(await res.text()).slice(0, 200)}`);
 }
 
+async function patch(path: string, values: object) {
+  const headers: Record<string, string> = { apikey: KEY, "Content-Type": "application/json", Prefer: "return=minimal" };
+  if (!KEY.startsWith("sb_")) headers.Authorization = `Bearer ${KEY}`;
+  const res = await fetch(`${URL_}/rest/v1/${path}`, {
+    method: "PATCH",
+    headers,
+    body: JSON.stringify(values),
+    cache: "no-store",
+    signal: AbortSignal.timeout(5000),
+  });
+  if (!res.ok) console.error(`supabase ${path.split("?")[0]} ${res.status}: ${(await res.text()).slice(0, 200)}`);
+}
+
 async function insert(table: string, row: object) {
   const headers: Record<string, string> = { apikey: KEY, "Content-Type": "application/json", Prefer: "return=minimal" };
   if (!KEY.startsWith("sb_")) headers.Authorization = `Bearer ${KEY}`;
@@ -91,7 +104,10 @@ export function recordDevice(a: Account, name: string) {
   });
 }
 
-/** A guest's 4-character code. */
-export function recordGuestCode(id: string, code: string) {
-  later(() => upsert("accounts", { ...account({ id, guest: true }), guest_code: code }, "id"));
+/** An account's 4-character code. Codes are unique, so whoever had it before (it expired) loses it. */
+export function recordCode(a: Account, code: string) {
+  later(async () => {
+    await patch(`accounts?code=eq.${encodeURIComponent(code)}&id=neq.${encodeURIComponent(a.id)}`, { code: null });
+    await upsert("accounts", { ...account(a), code }, "id");
+  });
 }

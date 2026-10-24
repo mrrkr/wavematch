@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { API, limitedFor, noteLimit, refresh } from "@/lib/spotify";
 import { phoneKey, readGuestPhoneKey, readPhoneKey } from "@/lib/phone";
 import { guestUser, validGuestId } from "@/lib/guest";
-import { guestCode } from "@/lib/guestCode";
+import { guestCode, spotifyCode } from "@/lib/guestCode";
 import { normalize } from "@/lib/matchCore";
 import { recordDevice, recordPlay } from "@/lib/db";
 import { getJSON, getManyJSON, setJSON, takeJSON } from "@/lib/store";
@@ -16,6 +16,14 @@ export const dynamic = "force-dynamic";
 // Spotify is playing. Also tells the website the iPhone is connected. `stop: "yes"` (with a
 // message) tells the shortcut to quit.
 const stop = (message: string) => NextResponse.json({ stop: "yes", message });
+
+// With a Spotify sign-in the shortcut sticks to the one Apple Music action that never failed for
+// Rick: Play Music. Queueing Spotify's next song, reading what Apple Music plays, and following
+// Spotify's own pause/resume (Play/Pause) made his iPhone stop the shortcut with
+// MPCPlayerRequestError 1001 (2026-10-24), while guest mode, which uses them too, works. Likely
+// because Spotify also runs on the iPhone and takes Apple Music's song away. Play/Pause pressed
+// on the website still goes through. Set to true to try them again.
+const QUEUE_WITH_SPOTIFY = false;
 
 // Per phone key, while this server instance stays warm: access token, Spotify user id, Spotify's
 // last answer, and when we last told the website this iPhone is connected.
@@ -40,6 +48,8 @@ type Entry = {
   nowApple?: string;
   seenAhead?: string | null;
   upSentFor?: string;
+  /** The account's 4-character code, for the hello. */
+  code?: string;
   /** Already written to the database by this server instance. */
   playedFor?: string;
   savedDevice?: string;
@@ -181,7 +191,7 @@ async function poll(req: NextRequest) {
 
     // Spotify's next song goes in Apple Music's Up Next, so when this one ends Apple Music plays
     // Spotify's pick, not its own autoplay. Looked up once per song.
-    if (c.upFor !== track.id) {
+    if (QUEUE_WITH_SPOTIFY && c.upFor !== track.id) {
       c.upFor = track.id;
       c.up = null;
       try {
@@ -212,7 +222,7 @@ async function poll(req: NextRequest) {
   }
 
   // Spotify was paused or resumed (on any device): do the same in Apple Music.
-  if (snap.ok) {
+  if (QUEUE_WITH_SPOTIFY && snap.ok) {
     const isPlaying = !!data?.is_playing;
     // (A new song starts by itself, so "play" is only for resuming the same one.)
     if (c.playing !== undefined && c.playing !== isPlaying && !picked && (!isPlaying || out.song === last)) out.ctl = isPlaying ? "play" : "pause";
@@ -242,10 +252,14 @@ async function poll(req: NextRequest) {
     await setJSON(presenceKey(user), presence, 60).catch(() => {});
   }
 
-  // Shown once when the shortcut starts.
-  out.hello = track
-    ? "Connected to your Spotify. Starting what it's playing in Apple Music. Keep this shortcut running."
-    : "Connected to your Spotify, but nothing is playing there. Play a song in Spotify and it starts here. Keep this shortcut running.";
+  // Shown once when the shortcut starts, with the account's code.
+  if (!last) {
+    if (user && !c.code) c.code = (await spotifyCode(user).catch(() => null)) ?? undefined;
+    const id = c.code ? ` (code ${c.code})` : "";
+    out.hello = track
+      ? `Connected to your Spotify${id}. Starting what it's playing in Apple Music. Keep this shortcut running.`
+      : `Connected to your Spotify${id}, but nothing is playing there. Play a song in Spotify and it starts here. Keep this shortcut running.`;
+  }
   return NextResponse.json(out);
 }
 
@@ -289,6 +303,7 @@ async function guestPoll(id: string, last: string, device: string | null, playin
   }
   const out: Record<string, string> = !cmd ? { song: "" } : last === cmd.song && !already ? { song: cmd.song } : { ...strings(cmd) };
   if (already) out.already = "yes"; // the iPhone is playing it already: don't start it again
+  out.watch = "yes"; // read what Apple Music plays, to follow Next on the lock screen
   // What to queue after it (the shortcut adds it to Up Next once).
   if (cmd?.up && !noUp) {
     Object.assign(out, { up: cmd.up, upQuery: cmd.upQuery ?? "" });

@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { foreignOrigin } from "@/lib/http";
 import { cookieOptions } from "@/lib/session";
 import { GUEST_COOKIE, validGuestId } from "@/lib/guest";
-import { CODE, cleanCode, guestForCode } from "@/lib/guestCode";
+import { CODE, cleanCode, ownerOfCode } from "@/lib/guestCode";
 import { countUp, storeConfigured } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
@@ -20,7 +20,14 @@ export async function POST(req: NextRequest) {
   if ((await countUp(`wm:try:${ip}`, 15 * 60)) > TRIES) {
     return NextResponse.json({ error: "Too many tries. Wait 15 minutes and try again." }, { status: 429 });
   }
-  const id = await guestForCode(code);
+  const owner = await ownerOfCode(code);
+  if (owner && "spotify" in owner) {
+    return NextResponse.json(
+      { error: "That's a Spotify account's code. To connect this device to it, sign in with the same Spotify account here." },
+      { status: 403 },
+    );
+  }
+  const id = owner?.guest ?? null;
   if (!validGuestId(id)) return NextResponse.json({ error: "That code isn't in use. Check the code shown on your other device." }, { status: 404 });
   const res = NextResponse.json({ ok: true });
   res.cookies.set(GUEST_COOKIE, id, cookieOptions);

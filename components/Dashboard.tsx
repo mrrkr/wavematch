@@ -97,11 +97,10 @@ export default function Dashboard({
   const [manual, setManual] = useState<Manual | null>(null);
   const [song, setSong] = useState<AppleSong | null>(null);
   const [phone, setPhone] = useState<PhoneState>({ connected: false, title: null, artist: null, device: null });
-  // Guest mode: this session's 4-character code, to join it from another device.
+  // This account's 4-character code (guest or Spotify). A guest's code joins it from another device.
   const [code, setCode] = useState<string | null>(null);
   useEffect(() => {
-    if (!guest) return;
-    fetch("/api/guest", { cache: "no-store" })
+    fetch("/api/account/code", { cache: "no-store" })
       .then((r) => r.json())
       .then((d) => setCode(d?.code ?? null))
       .catch(() => {});
@@ -615,7 +614,9 @@ export default function Dashboard({
   const closeNow = useCallback(() => setNowOpen(false), []);
   const togglePanel = useCallback(() => setPanel((v) => !v), []);
 
-  const account = <Account user={user} guest={guest} code={code} onPhoneSync={onPhoneSync} onSignOut={onSignOut} />;
+  // On a computer the profile button stays in the top right on every page; on a phone it sits in the Home header.
+  const account = <Account user={user} guest={guest} code={code} onPhoneSync={onPhoneSync} onSignOut={onSignOut} wide={desktop} />;
+  const headerAccount = desktop ? null : account;
   const openSearch = useCallback(() => setTab("search"), [setTab]);
 
   return (
@@ -626,6 +627,7 @@ export default function Dashboard({
         <div className="relative min-w-0 flex-1 overflow-hidden lg:rounded-lg lg:bg-[#121212]">
           {/* Light rays in the playing song's cover color (paused while Now Playing covers it). */}
           <LightRays color={rays} active={p.live} paused={nowOpen} className="absolute inset-0 opacity-50 lg:opacity-40" />
+          {desktop && <div className="absolute right-4 top-3 z-20">{account}</div>}
           {(["home", "library", "search"] as const).map((id) => (
             <main
               key={id}
@@ -635,9 +637,9 @@ export default function Dashboard({
               <div className="mx-auto max-w-3xl lg:max-w-6xl">
                 {id === "home" &&
                   (guest ? (
-                    <GuestHome onPlay={play} row={row} phone={phone} code={code} onPhoneSync={onPhoneSync} onSearch={openSearch} account={account} />
+                    <GuestHome onPlay={play} row={row} phone={phone} code={code} onPhoneSync={onPhoneSync} onSearch={openSearch} account={headerAccount} />
                   ) : (
-                    <HomeView onPlay={play} row={row} device={p.device} onDevices={openDevices} phone={phone} onPhoneSync={onPhoneSync} account={account} />
+                    <HomeView onPlay={play} row={row} device={p.device} onDevices={openDevices} phone={phone} onPhoneSync={onPhoneSync} account={headerAccount} />
                   ))}
                 {id === "library" && opened.library && !guest && <LibraryView onPlay={play} row={row} openRequest={libraryRequest} />}
                 {id === "search" && opened.search && <SearchView onPlay={play} row={row} guest={guest} />}
@@ -682,35 +684,58 @@ function Account({
   code,
   onPhoneSync,
   onSignOut,
+  wide = false,
 }: {
   user: ConnectedUser;
   guest: boolean;
   code: string | null;
   onPhoneSync: () => void;
   onSignOut: () => void;
+  /** Computer: a pill with the name and code, not just the picture. */
+  wide?: boolean;
 }) {
   const [menu, setMenu] = useState(false);
+  const avatar = user.image ? (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img src={user.image} alt="" className={`${wide ? "h-8 w-8" : "h-9 w-9"} rounded-full object-cover`} />
+  ) : (
+    <span className={`flex ${wide ? "h-8 w-8" : "h-9 w-9"} items-center justify-center rounded-full bg-surface2 text-[15px] font-semibold`}>
+      {guest ? "G" : user.name[0]}
+    </span>
+  );
   return (
     <div className="relative">
-      <button onClick={() => setMenu((m) => !m)} className="mb-1 rounded-full active:opacity-60" aria-label="Account" aria-expanded={menu}>
-        {user.image ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={user.image} alt="" className="h-9 w-9 rounded-full object-cover" />
-        ) : (
-          <span className="flex h-9 w-9 items-center justify-center rounded-full bg-surface2 text-[15px] font-semibold">{user.name[0]}</span>
-        )}
-      </button>
+      {wide ? (
+        <button
+          onClick={() => setMenu((m) => !m)}
+          className="flex items-center gap-2.5 rounded-full bg-black/60 py-1 pl-1 pr-4 ring-1 ring-white/10 backdrop-blur-md transition hover:bg-black/80"
+          aria-label="Account"
+          aria-expanded={menu}
+        >
+          {avatar}
+          <span className="max-w-[10rem] truncate text-[14px] font-semibold">{guest ? "Guest" : user.name}</span>
+          {code && <span className="rounded-md bg-white/10 px-1.5 py-0.5 text-[12px] font-bold tracking-[0.15em] tabular-nums">{code}</span>}
+        </button>
+      ) : (
+        <button onClick={() => setMenu((m) => !m)} className="mb-1 rounded-full active:opacity-60" aria-label="Account" aria-expanded={menu}>
+          {avatar}
+        </button>
+      )}
       {menu && <div className="fixed inset-0 z-30" onClick={() => setMenu(false)} />}
       {menu && (
         <div className="wm-glass absolute right-0 top-11 z-40 w-60 overflow-hidden rounded-2xl text-[17px]">
           <div className="truncate border-b border-sep px-4 py-3 text-[13px] text-label2">
             {guest ? "Guest mode: no Spotify sign-in" : `Signed in to Spotify as ${user.name}`}
           </div>
-          {guest && code && (
+          {code && (
             <div className="border-b border-sep px-4 py-3">
               <div className="text-[13px] text-label2">Your code</div>
               <div className="text-[28px] font-bold tracking-[0.2em] tabular-nums">{code}</div>
-              <div className="text-[13px] text-label2">Enter it on another device to control this iPhone from there.</div>
+              <div className="text-[13px] text-label2">
+                {guest
+                  ? "Enter it on another device to control this iPhone from there."
+                  : `Your iPhone shortcut is named WaveMatch-${code}. On another device, sign in with Spotify to connect.`}
+              </div>
             </div>
           )}
           <button
