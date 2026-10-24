@@ -27,14 +27,20 @@ const device = getDeviceDetail("Device Name")
 @lastUp = ""
 @first = "yes"
 repeat i for 5000 {
-    // What Apple Music is playing now, so WaveMatch notices Next on the lock screen.
-    const current = getCurrentSong()
-    const nowTitle = getMusicDetail(current, "Title")
+    // What Apple Music is playing now, so WaveMatch notices Next on the lock screen. Only once this
+    // shortcut has started a song: before that, Get Current Song fails (MPCPlayerRequestError
+    // 1001) when Apple Music has nothing loaded, and that stops the whole shortcut.
+    @now = ""
+    if @last contains ":" {
+        const current = getCurrentSong()
+        const nowTitle = getMusicDetail(current, "Title")
+        @now = "{nowTitle}"
+    }
     const res = downloadURL(api, {
         "Authorization": "Bearer {@key}",
         "X-WaveMatch-Last": "{@last}",
         "X-WaveMatch-Device": "{device}",
-        "X-WaveMatch-Now": "{nowTitle}"
+        "X-WaveMatch-Now": "{@now}"
     })
     const data = getDictionary(res)
 
@@ -82,20 +88,15 @@ repeat i for 5000 {
         }
     }
 
-    // Play/Pause pressed on the website. Only when Apple Music has a song loaded: with nothing
-    // loaded, Play/Pause fails (MPCPlayerRequestError 1001) and would stop the shortcut.
+    // Play/Pause pressed on the website. Only once a song was started, for the same reason.
     const ctl = getValue(data, "ctl")
     @c = "{ctl}"
-    if @c contains "p" {
-        const loaded = getCurrentSong()
-        const loadedTitle = getMusicDetail(loaded, "Title")
-        if loadedTitle {
-            if @c == "pause" {
-                pause()
-            }
-            if @c == "play" {
-                play()
-            }
+    if @last contains ":" {
+        if @c == "pause" {
+            pause()
+        }
+        if @c == "play" {
+            play()
         }
     }
 
