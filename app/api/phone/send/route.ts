@@ -5,6 +5,7 @@ import { getJSON, setJSON, storeConfigured } from "@/lib/store";
 import { commandKey, countryOf, phoneSong, type Command } from "@/lib/phoneSong";
 import { currentUser } from "@/lib/who";
 import type { Track } from "@/lib/client/types";
+import { recordPlay } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
@@ -49,6 +50,9 @@ export async function POST(req: NextRequest) {
     Object.assign(cmd, { up: n.song, upQuery: n.query, upAppleTitle: n.apple_title, upTitle: n.title, upArtist: n.artist, upTrackId: next.id });
   }
   await setJSON(commandKey(user), cmd, 6 * 60 * 60);
+  const art = typeof body.track.artwork === "string" && body.track.artwork.startsWith("https://") ? body.track.artwork : null;
+  const source = ["search", "similar", "queue", "spotify"].includes(body?.source) ? body.source : body?.keep ? "queue" : "search";
+  recordPlay(who!, { title: track.name, artist: track.artists.join(", "), album: track.album, artwork: art, durationMs: track.durationMs, spotifyId: track.id, source });
   return NextResponse.json({ ok: true, title: cmd.title });
 }
 

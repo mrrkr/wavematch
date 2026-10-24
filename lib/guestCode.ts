@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import { claimJSON, getJSON, setJSON } from "./store";
 import { guestUser } from "./guest";
+import { recordGuestCode } from "./db";
 
 // Each guest gets a 4-digit code. Typing it on another computer or phone joins the same guest
 // session, so it controls the same iPhone. It's only a short way to share the session: guesses
@@ -19,6 +20,7 @@ export async function guestCode(id: string): Promise<string | null> {
     const code = String(crypto.randomInt(1000, 10000));
     if (await claimJSON(codeKey(code), id, TTL)) {
       await setJSON(ownCodeKey(user), code, TTL);
+      recordGuestCode(user, code);
       return code;
     }
   }

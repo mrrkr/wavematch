@@ -5,6 +5,7 @@ import { phoneKey, readGuestPhoneKey, readPhoneKey } from "@/lib/phone";
 import { guestUser, validGuestId } from "@/lib/guest";
 import { guestCode } from "@/lib/guestCode";
 import { normalize } from "@/lib/matchCore";
+import { recordDevice, recordPlay } from "@/lib/db";
 import { getJSON, getManyJSON, setJSON, takeJSON } from "@/lib/store";
 import { bumpKey, controlKey, type Control, type PhoneSong, commandKey, countryOf, phoneSong, presenceKey, trackFromSpotify, type Command, type Presence } from "@/lib/phoneSong";
 
@@ -38,6 +39,9 @@ type Entry = {
   nowFor?: string;
   nowApple?: string;
   seenAhead?: string | null;
+  /** Already written to the database by this server instance. */
+  playedFor?: string;
+  savedDevice?: string;
 };
 const cache = new Map<string, Entry>();
 
@@ -162,6 +166,10 @@ async function poll(req: NextRequest) {
       // Apple Music already moved on to it by itself (we queued it): don't start it again.
       if (sameTitle(playingTitle, song.apple_title)) out.already = "yes";
       Object.assign(c, { nowFor: track.id, nowApple: song.apple_title });
+      if (user && c.playedFor !== track.id) {
+        c.playedFor = track.id;
+        recordPlay({ id: user, guest: false }, { title: track.name, artist: track.artists.join(", "), album: track.album, durationMs: track.durationMs, spotifyId: track.id, source: "spotify" });
+      }
     }
 
     // Spotify's next song goes in Apple Music's Up Next, so when this one ends Apple Music plays
@@ -214,6 +222,10 @@ async function poll(req: NextRequest) {
       trackId: ahead,
     };
     Object.assign(c, { seenAt: Date.now(), seenSong: out.song, seenAhead: ahead });
+    if (device && c.savedDevice !== device) {
+      c.savedDevice = device;
+      recordDevice({ id: user, guest: false }, device);
+    }
     await setJSON(presenceKey(user), presence, 60).catch(() => {});
   }
 
@@ -227,6 +239,7 @@ async function poll(req: NextRequest) {
 // Guest mode: no Spotify. The iPhone plays whatever the website picked, and follows its Play/Pause.
 const guestSeen = new Map<string, { at: number; song: string }>();
 const guestCodes = new Map<string, string>();
+const guestDevices = new Map<string, string>();
 async function guestPoll(id: string, last: string, device: string | null, playingTitle: string) {
   if (!validGuestId(id)) return stop("This shortcut isn't linked. Open WaveMatch on your iPhone, tap the phone button and install it again.");
   const user = guestUser(id);
@@ -266,6 +279,10 @@ async function guestPoll(id: string, last: string, device: string | null, playin
   const seen = guestSeen.get(user);
   if (already || !seen || Date.now() - seen.at > 20_000 || seen.song !== out.song) {
     guestSeen.set(user, { at: Date.now(), song: out.song });
+    if (device && guestDevices.get(user) !== device) {
+      guestDevices.set(user, device);
+      recordDevice({ id: user, guest: true }, device);
+    }
     const presence: Presence = { at: Date.now(), title: cmd?.title ?? null, artist: cmd?.artist ?? null, device, trackId: cmd?.trackId ?? null };
     await setJSON(presenceKey(user), presence, 60).catch(() => {});
   }
