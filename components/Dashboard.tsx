@@ -6,6 +6,7 @@ import HomeView, { GuestHome, type PhoneState } from "./Home";
 import { DesktopBar, DevicePicker, MiniPlayer, artOf, NowPlaying, NowPlayingPanel, type Controls, type PlayerState } from "./Player";
 import Toasts, { type Toast } from "./Toasts";
 import LightRays from "./LightRays";
+import Credit from "./Credit";
 import { useCoverColor } from "@/lib/client/coverColor";
 import { ClockIcon, HeartIcon, HomeIcon, LibraryIcon, PhoneIcon, SearchIcon, SpotifyLogo } from "./Icons";
 import { guestSimilar, rememberGuestPlay } from "@/lib/client/guestApi";
@@ -657,6 +658,7 @@ export default function Dashboard({
                   ))}
                 {id === "library" && opened.library && !guest && <LibraryView onPlay={play} row={row} openRequest={libraryRequest} />}
                 {id === "search" && opened.search && <SearchView onPlay={play} row={row} guest={guest} />}
+                {id === "home" && !desktop && <Credit className="mt-12 justify-center" />}
               </div>
             </main>
           ))}
@@ -769,6 +771,7 @@ function Account({
           <button onClick={onSignOut} className="w-full px-4 py-3 text-left text-apple active:bg-white/10">
             {guest ? "Leave Guest Mode" : "Sign Out"}
           </button>
+          <Credit className="border-t border-sep px-2 py-2" />
         </div>
       )}
     </div>
@@ -924,6 +927,7 @@ const Sidebar = memo(function Sidebar({
           </span>
         </span>
       </button>
+      <Credit className="px-2" />
     </nav>
   );
 });

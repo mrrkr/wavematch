@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Credit from "./Credit";
 import Halftone from "./Halftone";
 import { AlertIcon, AppleMusicLogo, LockIcon, PhoneIcon, SparklesIcon, Spinner, SpotifyLogo } from "./Icons";
 
@@ -171,6 +172,8 @@ export default function Onboarding({
           </div>
         )}
       </div>
+      {/* On a computer, in the corner, on a dark pill so it reads over the dots. */}
+      <Credit className="wm-rise mt-10 justify-center sm:absolute sm:bottom-5 sm:right-6 sm:mt-0 sm:rounded-full sm:bg-black/70 sm:py-1 sm:pl-4 sm:pr-1 sm:ring-1 sm:ring-white/10 sm:backdrop-blur-md" />
     </main>
   );
 }
